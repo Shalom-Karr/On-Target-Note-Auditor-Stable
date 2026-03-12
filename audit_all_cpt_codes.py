@@ -1204,7 +1204,7 @@ def index():
                 reader.onload = function(e) {
                     const text = e.target.result;
                     uploadedFileContent = text; // Save the raw text to send in JSON
-                    const lines = text.split('\n');
+                    const lines = text.split('\\n');
                     if (lines.length > 0) {
                         const headers = lines[0].toLowerCase().split(',');
                         
