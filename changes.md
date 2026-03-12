@@ -2,6 +2,9 @@
 
 ## March 12, 2026
 
+### Bypass Form/Multipart corruption
+- **API Request Handling:** Updated the Javascript UI and Python API route for `/api/start_all` to use JSON payloads instead of `multipart/form-data`. This bypasses a Cloudflare/Waitress error caused by Antivirus extensions corrupting the HTTP request boundaries.
+
 ### Internal API Authentication Fix
 - **API Access:** Updated `check_access` middleware to bypass authentication checks for all `/api/` endpoints, resolving a 400 Bad Request error caused by HTTP/2 stream closures when uploading files without an active session.
 
