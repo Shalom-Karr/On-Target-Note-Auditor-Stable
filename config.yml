@@ -1,0 +1,7 @@
+tunnel: 19d36630-d82c-4bdd-b13f-9307e8ba8100
+credentials-file: C:\Users\Administrator\.cloudflared\19d36630-d82c-4bdd-b13f-9307e8ba8100.json
+
+ingress:
+  - hostname: audit.ontargetnotes.com
+    service: http://localhost:8000
+  - service: http_status:404

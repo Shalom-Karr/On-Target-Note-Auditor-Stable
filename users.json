@@ -1,0 +1,12 @@
+[
+    {
+        "email": "nate@ontargetaba.com",
+        "password": "Shalom3364!",
+        "role": "admin"
+    },
+    {
+        "email": "jessica.salyers@ontargetaba.com",
+        "password": "change_me",
+        "role": "viewer"
+    }
+]

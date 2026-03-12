@@ -1,0 +1,15 @@
+*.log
+*.txt
+*.db
+*.xlsx
+*.csv
+*.exe
+env.json
+api_key.txt
+password.txt
+LOGS.txt
+bot_profile/
+Unified_Audit_Data/
+SOAP Note Checker/
+__pycache__/
+*.pyc

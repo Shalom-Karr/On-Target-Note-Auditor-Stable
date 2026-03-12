@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OTA Audit Database</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    
+    <!-- DataTables CSS -->
+    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/jquery.dataTables.min.css">
+    <link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.1/css/buttons.dataTables.min.css">
+    
+    <style>
+        :root {
+            --bg-dark: #0b0f1a;
+            --bg-card: #161e2d;
+            --text-main: #f1f5f9;
+            --text-muted: #94a3b8;
+            --primary: #3b82f6;
+            --success: #10b981;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+            --border: rgba(255, 255, 255, 0.08);
+        }
+
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background: var(--bg-dark); 
+            color: var(--text-main); 
+            margin: 0; 
+            padding: 20px;
+        }
+
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 20px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        h1 { margin: 0; font-size: 1.5rem; background: linear-gradient(to right, #fff, #94a3b8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+
+        .btn {
+            background: var(--bg-card);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            text-decoration: none;
+            font-size: 0.8rem;
+            transition: all 0.2s;
+        }
+        .btn:hover { border-color: var(--primary); color: var(--primary); }
+
+        /* DataTables Customization */
+        .dataTables_wrapper {
+            background: var(--bg-card);
+            padding: 20px;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+
+        table.dataTable { 
+            border-collapse: collapse !important; 
+            color: var(--text-main) !important; 
+            width: 100% !important;
+        }
+        
+        table.dataTable thead th { 
+            border-bottom: 1px solid var(--border) !important; 
+            color: var(--text-muted); 
+            font-weight: 600; 
+            padding: 12px !important;
+        }
+        
+        table.dataTable tbody td { 
+            border-bottom: 1px solid var(--border) !important; 
+            padding: 10px 12px !important;
+            vertical-align: middle;
+            font-size: 0.85rem;
+        }
+
+        /* Overrides for DataTables elements */
+        .dataTables_length, .dataTables_filter, .dataTables_info, .dataTables_paginate {
+            color: var(--text-muted) !important;
+            font-size: 0.8rem;
+            margin-bottom: 10px;
+        }
+        
+        .dataTables_filter input {
+            background: var(--bg-dark);
+            border: 1px solid var(--border);
+            color: white;
+            padding: 6px;
+            border-radius: 4px;
+            outline: none;
+        }
+
+        /* Status Badges */
+        .badge { padding: 4px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; }
+        .risk-1, .risk-2 { background: rgba(16, 185, 129, 0.1); color: var(--success); border: 1px solid rgba(16, 185, 129, 0.2); }
+        .risk-3 { background: rgba(245, 158, 11, 0.1); color: var(--warning); border: 1px solid rgba(245, 158, 11, 0.2); }
+        .risk-4, .risk-5, .risk-6 { background: rgba(239, 68, 68, 0.1); color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.2); }
+
+        a { color: var(--primary); text-decoration: none; }
+        a:hover { text-decoration: underline; }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div style="display:flex; align-items:center; gap:15px;">
+            <h1>Audit History Database</h1>
+            <span style="font-family:'JetBrains Mono'; color:var(--text-muted); font-size:0.8rem;">{{ sessions|length }} Records</span>
+        </div>
+        <div>
+            <a href="/" class="btn">← Back to Dashboard</a>
+        </div>
+    </div>
+
+    <table id="historyTable" class="display" style="width:100%">
+        <thead>
+            <tr>
+                <th>Date</th>
+                <th>Client</th>
+                <th>Provider</th>
+                <th>Service</th>
+                <th>Risk</th>
+                <th>Status</th>
+                <th>Audit Time</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for s in sessions %}
+            <tr>
+                <td data-sort="{{ s.DateOfService }}">{{ s.DateOfService }}</td>
+                <td>{{ s.ClientFirstName }} {{ s.ClientLastName }}</td>
+                <td>{{ s.ProviderFirstName }} {{ s.ProviderLastName }}</td>
+                <td>
+                    <div style="font-weight:bold;">{{ s.ProcedureCode }}</div>
+                    <div style="font-size:0.75rem; color:var(--text-muted);">{{ s.TimeWorkedFrom }} - {{ s.TimeWorkedTo }}</div>
+                </td>
+                <td>
+                    {% set r = s.Risk_Level|int %}
+                    <span class="badge risk-{{ r }}">Level {{ r }}</span>
+                </td>
+                <td>
+                    <div style="font-size:0.8rem;">
+                        {% if 'MISSING' in s.CAT_Status or 'NOT FOUND' in s.CAT_Status %}
+                            <span style="color:var(--danger)">❌ MISSING</span>
+                        {% elif 'MISMATCH' in s.CAT_Status %}
+                            <span style="color:var(--warning)">⚠️ MISMATCH</span>
+                        {% else %}
+                            <span style="color:var(--success)">✅ VERIFIED</span>
+                        {% endif %}
+                    </div>
+                    <div style="font-size:0.65rem; color:var(--text-muted);">{{ s.CAT_Status }}</div>
+                </td>
+                <td>
+                    {% if s.Audit_Timestamp %}
+                        <script>document.write(new Date({{ s.Audit_Timestamp }} * 1000).toLocaleString())</script>
+                    {% else %}
+                        N/A
+                    {% endif %}
+                </td>
+                <td>
+                    <a href="{{ s.Id }}" target="_blank">Open Billing</a>
+                    {% if s.Screenshot_Link and 'http' in s.Screenshot_Link %}
+                        <br><a href="{{ s.Screenshot_Link }}" target="_blank">Screenshot</a>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <!-- jQuery & DataTables -->
+    <script src="https://code.jquery.com/jquery-3.7.0.min.js"></script>
+    <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+    <script src="https://cdn.datatables.net/buttons/2.4.1/js/dataTables.buttons.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdn.datatables.net/buttons/2.4.1/js/buttons.html5.min.js"></script>
+
+    <script>
+        $(document).ready(function() {
+            $('#historyTable').DataTable({
+                pageLength: 25,
+                order: [[6, 'desc']], // Sort by Audit Time desc by default
+                dom: 'Bfrtip',
+                buttons: [
+                    {
+                        extend: 'excelHtml5',
+                        text: 'Export to Excel',
+                        className: 'btn',
+                        style: 'background:var(--success); border:none; color:black; font-weight:bold;'
+                    }
+                ],
+                language: {
+                    search: "Filter Records:",
+                    paginate: {
+                        previous: "Prev",
+                        next: "Next"
+                    }
+                }
+            });
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OTA Command Center - Ambetter Audit</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        /* RESOURCE MONITOR BAR */
+        .resource-bar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 24px;
+            background: #000;
+            color: #0f0;
+            font-family: 'JetBrains Mono', monospace;
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            padding: 0 20px;
+            font-size: 11px;
+            z-index: 9999;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        .res-item { margin-left: 20px; display: flex; align-items: center; gap: 5px; }
+        .res-val { font-weight: bold; }
+        .res-warn { color: #fbbf24; }
+        .res-crit { color: #ef4444; }
+
+        :root {
+            --bg-dark: #0b0f1a;
+            --bg-card: #161e2d;
+            --bg-hover: #1e293b;
+            --text-main: #f1f5f9;
+            --text-muted: #94a3b8;
+            --primary: #3b82f6;
+            --primary-glow: rgba(59, 130, 246, 0.4);
+            --primary-hover: #2563eb;
+            --success: #10b981;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+            --risk-low: #10b981;
+            --risk-med: #f59e0b;
+            --risk-high: #ef4444;
+            --border: rgba(255, 255, 255, 0.08);
+            --cat-header: #a78bfa;
+            --cr-header: #60a5fa;
+            --glass: rgba(22, 30, 45, 0.85);
+        }
+
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background: var(--bg-dark); 
+            color: var(--text-main); 
+            margin: 0; 
+            padding: 0; 
+            height: 100vh; 
+            overflow: hidden;
+            background-image: radial-gradient(circle at 50% 0%, #1e293b 0%, #0b0f1a 100%);
+        }
+        
+        /* LAYOUT (Adjusted for Resource Bar) */
+        .app-layout { display: grid; grid-template-rows: 70px 1fr 140px; height: calc(100vh - 24px); margin-top: 24px; transition: all 0.5s ease; }
+        
+        .header { 
+            background: var(--glass); 
+            backdrop-filter: blur(12px);
+            padding: 0 1.5rem; 
+            border-bottom: 1px solid var(--border); 
+            display: flex; 
+            justify-content: flex-start; 
+            align-items: center; 
+            z-index: 100;
+            gap: 20px;
+        }
+        
+        .nav-tabs { display: flex; gap: 10px; margin-left: 20px; }
+        .nav-btn { background: transparent; border: none; color: var(--text-muted); font-weight: 600; font-size: 0.8rem; cursor: pointer; padding: 10px 15px; border-bottom: 2px solid transparent; transition: all 0.2s; }
+        .nav-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+        
+        .main-content { 
+            display: grid; 
+            grid-template-columns: 320px 1fr; 
+            gap: 0; 
+            overflow: hidden; 
+            transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .main-content.sidebar-hidden { grid-template-columns: 0px 1fr; }
+        
+        .sidebar { 
+            background: rgba(11, 15, 26, 0.6); 
+            padding: 20px; 
+            overflow-y: auto; 
+            display: flex; 
+            flex-direction: column; 
+            gap: 20px; 
+            border-right: 1px solid var(--border);
+            transition: opacity 0.3s, transform 0.3s;
+        }
+        .main-content.sidebar-hidden .sidebar { opacity: 0; transform: translateX(-100%); pointer-events: none; }
+        
+        /* HEADER STATS */
+        .header-stats { display: flex; align-items: center; gap: 25px; margin-left: auto; margin-right: 25px; }
+        .h-stat { display: flex; flex-direction: column; align-items: flex-end; }
+        .h-stat-label { font-size: 0.6rem; text-transform: uppercase; color: var(--text-muted); font-weight: 700; letter-spacing: 0.05em; }
+        .h-stat-val { font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 0.9rem; }
+
+        /* PROGRESS BAR */
+        .progress-container { width: 100%; height: 4px; background: rgba(255,255,255,0.05); position: relative; overflow: hidden; }
+        .progress-bar { 
+            height: 100%; width: 0%; 
+            background: linear-gradient(90deg, var(--primary), var(--success)); 
+            box-shadow: 0 0 10px var(--primary-glow);
+            transition: width 0.4s ease;
+        }
+
+        .results-area { background: var(--bg-dark); overflow: hidden; display: flex; flex-direction: column; position: relative; }
+
+        /* BOT TICKER */
+        .bot-ticker {
+            background: rgba(59, 130, 246, 0.1);
+            border-bottom: 1px solid var(--primary-glow);
+            padding: 6px 20px;
+            font-size: 0.75rem;
+            color: var(--primary);
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .bot-dot { width: 8px; height: 8px; background: var(--primary); border-radius: 50%; animation: blink 1s infinite; }
+        @keyframes blink { 0% { opacity: 0.2; } 50% { opacity: 1; } 100% { opacity: 0.2; } }
+
+        /* CONTROLS */
+        .control-group { 
+            background: var(--bg-card); 
+            border-radius: 12px; 
+            padding: 16px; 
+            border: 1px solid var(--border); 
+        }
+        .control-group h3 { margin: 0 0 12px 0; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-muted); border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+        
+        .btn { 
+            width: 100%; padding: 12px; border: 1px solid transparent; border-radius: 8px; font-weight: 600; cursor: pointer; color: white; transition: all 0.2s; font-size: 0.8rem; margin-bottom: 8px; display: flex; align-items: center; justify-content: center; gap: 8px;
+        }
+        .btn-primary { background: var(--primary); box-shadow: 0 4px 12px var(--primary-glow); }
+        .btn-secondary { background: var(--bg-hover); color: var(--text-main); border-color: var(--border); }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; filter: grayscale(1); }
+
+        /* TABLE */
+        .table-tools { padding: 12px 20px; background: var(--bg-card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 15px; }
+        .search-box { position: relative; flex-grow: 1; max-width: 400px; }
+        .search-box input { width: 100%; background: var(--bg-dark); border: 1px solid var(--border); border-radius: 6px; padding: 8px 12px 8px 35px; color: white; font-size: 0.85rem; outline: none; }
+        .search-box::before { content: '🔍'; position: absolute; left: 12px; top: 50%; transform: translateY(-50%); font-size: 0.8rem; opacity: 0.5; }
+
+        .table-container { flex-grow: 1; overflow-y: auto; }
+        table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.85rem; }
+        thead { position: sticky; top: 0; background: var(--bg-card); z-index: 10; }
+        th { text-align: left; color: var(--text-muted); padding: 14px 18px; border-bottom: 1px solid var(--border); font-weight: 600; cursor: pointer; }
+        th:hover { background: var(--bg-hover); color: white; }
+        
+        td { padding: 12px 18px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+        tr { transition: background 0.2s; cursor: pointer; }
+        tr.selected { background: rgba(59, 130, 246, 0.15) !important; outline: 1px solid var(--primary); }
+        tr:hover td { background: rgba(255, 255, 255, 0.03); }
+
+        /* BADGES */
+        .badge { padding: 4px 10px; border-radius: 20px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; border: 1px solid; display: inline-flex; align-items: center; gap: 6px; }
+        .badge-risk-1, .badge-risk-2 { background: rgba(16, 185, 129, 0.1); color: var(--success); border-color: rgba(16, 185, 129, 0.2); }
+        .badge-risk-3 { background: rgba(245, 158, 11, 0.1); color: var(--warning); border-color: rgba(245, 158, 11, 0.2); }
+        .badge-risk-4, .badge-risk-5 { background: rgba(239, 68, 68, 0.1); color: var(--danger); border-color: rgba(239, 68, 68, 0.2); }
+        .badge-fail { background: #334155; color: #cbd5e1; border-color: #475569; }
+
+        /* MODAL */
+        .modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.9); backdrop-filter: blur(8px); }
+        .modal-content { background-color: var(--bg-dark); margin: 2vh auto; width: 94%; height: 96vh; border-radius: 16px; border: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); }
+        .modal-header { padding: 16px 28px; background: var(--bg-card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+        .modal-body { display: grid; grid-template-columns: 1fr 1.5fr; height: 100%; overflow: hidden; }
+        
+        .col-cr { border-right: 1px solid var(--border); background: rgba(15, 23, 42, 0.5); overflow-y: auto; padding: 25px; }
+        .col-cat { background: var(--bg-dark); overflow-y: auto; padding: 25px; }
+
+        /* MODAL INTERNALS */
+        .section-title { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; margin: 30px 0 15px 0; padding-bottom: 5px; border-bottom: 2px solid var(--border); font-weight: 700; }
+        .title-cr { color: var(--cr-header); border-color: var(--cr-header); }
+        .title-cat { color: var(--cat-header); border-color: var(--cat-header); }
+        
+        .detail-row { display: flex; justify-content: space-between; margin-bottom: 12px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 8px; }
+        .detail-label { color: var(--text-muted); font-size: 0.8rem; }
+        .detail-val { font-weight: 600; text-align: right; color: var(--text-main); font-size: 0.9rem; max-width: 60%; }
+        
+        .field-box { margin-bottom: 15px; border: 1px solid var(--border); border-radius: 8px; padding: 14px; background: rgba(30, 41, 59, 0.4); }
+        .field-label { display: block; color: var(--cat-header); font-size: 0.7rem; text-transform: uppercase; margin-bottom: 8px; letter-spacing: 0.05em; font-weight: 700; }
+        .field-content { font-size: 0.9rem; line-height: 1.5; color: #e2e8f0; }
+
+        .data-block { background: var(--bg-card); padding: 15px; border-radius: 8px; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; line-height: 1.5; color: #e2e8f0; white-space: pre-wrap; border: 1px solid var(--border); margin-bottom: 15px; }
+        
+        .sig-img { background: white; padding: 2px; border-radius: 4px; max-height: 40px; max-width: 150px; border: 1px solid #ccc; object-fit: contain; }
+        .screenshot-img { max-width: 100%; margin-top: 20px; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
+
+        /* TERMINAL */
+        .terminal-wrapper { background: #080c14; border-top: 1px solid var(--border); display: flex; flex-direction: column; }
+        .terminal-header { padding: 8px 20px; background: var(--bg-card); font-size: 0.7rem; font-weight: 700; color: var(--text-muted); cursor: pointer; display: flex; justify-content: space-between; }
+        #terminal { flex-grow: 1; overflow-y: auto; padding: 15px 20px; font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; color: #4ade80; }
+
+        .drop-zone { border: 2px dashed var(--border); border-radius: 8px; padding: 20px 10px; text-align: center; cursor: pointer; transition: all 0.2s; background: rgba(255, 255, 255, 0.02); }
+        .drop-zone:hover { border-color: var(--primary); background: rgba(59, 130, 246, 0.05); }
+    </style>
+</head>
+<body>
+    <!-- TOP RESOURCE BAR -->
+    <div class="resource-bar">
+        <div class="res-item">VPS STATUS: <span id="vps-status" class="res-val">ONLINE</span></div>
+        <div class="res-item">CPU: <span id="cpu-val" class="res-val">0%</span></div>
+        <div class="res-item">RAM: <span id="ram-val" class="res-val">0/0 GB (0%)</span></div>
+    </div>
+
+    <div id="toast-container"></div>
+
+    <div class="app-layout">
+        <div class="header">
+            <div style="display:flex; align-items:center; gap:15px;">
+                <h1 style="font-size: 1.1rem; background: linear-gradient(to right, #fff, #94a3b8); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">OTA Command Center - Ambetter Audit</h1>
+                <span id="botStatus" class="badge badge-risk-1" style="font-size: 0.6rem;">READY</span>
+            </div>
+
+            <div class="nav-tabs">
+                <button class="nav-btn active" onclick="showView('audit')">Audit Feed</button>
+                <button class="nav-btn" onclick="showView('analytics')">Scorecard</button>
+                <button class="nav-btn" onclick="showView('compliance')">Compliance</button>
+            </div>
+
+            <div class="header-stats">
+                <div class="h-stat">
+                    <span class="h-stat-label">Verified</span>
+                    <span class="h-stat-val" style="color:var(--success)" id="cntLow">0</span>
+                </div>
+                <div class="h-stat">
+                    <span class="h-stat-label">Flagged</span>
+                    <span class="h-stat-val" style="color:var(--danger)" id="cntHigh">0</span>
+                </div>
+                <div class="h-stat">
+                    <span class="h-stat-label">Processed</span>
+                    <span class="h-stat-val" id="processedCount">0 / 0</span>
+                </div>
+                <div class="h-stat">
+                    <span class="h-stat-label">Elapsed</span>
+                    <span class="h-stat-val" id="timeElapsed" style="color:var(--warning)">00:00:00</span>
+                </div>
+                <div class="h-stat">
+                    <span class="h-stat-label">Remaining</span>
+                    <span class="h-stat-val" id="timeRemaining">--:--:--</span>
+                </div>
+            </div>
+
+            <button class="btn btn-secondary" onclick="window.open('/api/download_live')" style="width:auto; margin:0; font-size: 0.7rem; padding: 8px 12px; border-color:var(--success); color:var(--success);" title="Download Live Report">📥 .xlsx</button>
+            <button class="btn btn-secondary" style="width:auto; margin:0; font-size: 0.7rem; padding: 8px 15px;" onclick="resetSession()">Reset</button>
+        </div>
+
+        <div id="analyticsView" class="main-content" style="display:none; grid-template-columns: 1fr; padding: 30px; overflow-y: auto; background: var(--bg-dark);">
+            <div style="max-width: 1200px; margin: 0 auto; width: 100%;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 25px;">
+                    <h2 style="margin:0; color: white;">Provider Performance Scorecard</h2>
+                    <div style="background:var(--bg-card); padding:10px 20px; border-radius:8px; border:1px solid var(--border);">
+                        <span style="color:var(--text-muted); font-size:0.7rem; text-transform:uppercase; font-weight:700;">Global Health Score</span>
+                        <div id="healthScore" style="font-size:1.5rem; font-weight:800; color:var(--success);">--%</div>
+                    </div>
+                </div>
+                
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 25px; margin-bottom: 25px;">
+                    <div class="control-group" style="height: fit-content;">
+                        <h3>Top Failing RBTs (Risk 4+)</h3>
+                        <div id="topRBTs"></div>
+                    </div>
+                    <div class="control-group">
+                        <h3>Session Risk Distribution</h3>
+                        <div style="height: 300px; position: relative;">
+                            <canvas id="riskChart"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="control-group">
+                    <h3>CPT Code Failure Rates</h3>
+                    <div id="topCPTs" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px;"></div>
+                </div>
+            </div>
+        </div>
+
+        <div id="complianceView" class="main-content" style="display:none; grid-template-columns: 1fr; padding: 30px; overflow-y: auto; background: var(--bg-dark);">
+            <div style="max-width: 1200px; margin: 0 auto; width: 100%;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 25px;">
+                    <h2 style="margin:0; color: #f87171;">⚠️ Compliance Overlap Report</h2>
+                    <span class="badge badge-risk-5" id="totalOverlaps">0 ISSUES DETECTED</span>
+                </div>
+                
+                <p style="color:var(--text-muted); margin-bottom:20px;">The following sessions were detected as "Double Billing" or "Duplicate Client Attendance." These sessions represent fundamental compliance failures.</p>
+                
+                <div id="overlapCardsContainer" style="display: flex; flex-direction: column; gap: 20px;"></div>
+            </div>
+        </div>
+
+        <div class="main-content" id="mainLayout">
+            <div class="sidebar" id="sidebar">
+                <div class="control-group">
+                    <h3>1. Setup & Input</h3>
+                    <div style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 10px;">
+                        The audit uses the local <code>Sessions.csv</code> file by default.
+                    </div>
+                    <div class="drop-zone" id="dropZone" onclick="document.getElementById('csvFile').click()">
+                        <div style="font-size: 0.75rem; color: var(--text-muted);">Or click here to upload a different CSV</div>
+                        <input type="file" id="csvFile" accept=".csv" style="display:none" onchange="handleFile(this.files[0], 'csv')">
+                    </div>
+                </div>
+
+                <div class="control-group">
+                    <h3>2. Execution</h3>
+                    <button class="btn btn-primary" onclick="startCatalyst()" id="btnCat">🚀 Start Audit</button>
+                    <button class="btn btn-danger" onclick="togglePause()" id="btnPause" disabled>⏸️ Pause</button>
+                </div>
+
+                <div class="control-group">
+                    <h3>3. Mode Info</h3>
+                    <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 5px;">
+                        <strong>Ambetter Audit Mode:</strong> Active<br>
+                        Data Source: Local Sessions.csv<br>
+                        AI: Gemini-Flash<br>
+                        Report: Auto-Email
+                    </div>
+                </div>
+            </div>
+
+            <div class="results-area">
+                <div id="botTicker" class="bot-ticker d-none">
+                    <div class="bot-dot"></div>
+                    <span id="tickerText">Initializing bot workers...</span>
+                </div>
+                
+                <div class="progress-container">
+                    <div class="progress-bar" id="progressBar"></div>
+                </div>
+
+                <div class="table-tools">
+                    <div style="display:flex; gap:10px;">
+                        <button class="btn btn-secondary" style="width:auto; margin:0; padding:6px 12px; font-size:0.7rem;" onclick="setFilter('all')">All</button>
+                        <button class="btn btn-secondary" style="width:auto; margin:0; padding:6px 12px; font-size:0.7rem; border-color:var(--danger);" onclick="setFilter('high')">High Risk (4+)</button>
+                        <button class="btn btn-secondary" style="width:auto; margin:0; padding:6px 12px; font-size:0.7rem; border-color:var(--warning);" onclick="setFilter('mismatch')">Time Mismatch</button>
+                        <button class="btn btn-secondary" style="width:auto; margin:0; padding:6px 12px; font-size:0.7rem; border-color:var(--text-muted);" onclick="setFilter('missing')">Missing</button>
+                    </div>
+                    <div class="search-box">
+                        <input type="text" id="tableSearch" placeholder="Search entries (Client, ID, Code...)" onkeyup="filterTable()">
+                    </div>
+                    <div id="visibleCount" style="font-size: 0.7rem; color: var(--text-muted); font-weight: 600;">Showing 0 entries</div>
+                </div>
+
+                <div class="table-container">
+                    <table id="dataTable">
+                        <thead>
+                            <tr>
+                                <th style="width: 60px;" onclick="sortTable(0)">View</th>
+                                <th onclick="sortTable(1)">Client Name</th>
+                                <th onclick="sortTable(2)">Provider</th>
+                                <th onclick="sortTable(3)">Date / Time</th>
+                                <th onclick="sortTable(4)">CPT</th>
+                                <th onclick="sortTable(5)">AI</th>
+                                <th onclick="sortTable(6)">POS Match</th>
+                                <th onclick="sortTable(7)">ADL</th>
+                                <th onclick="sortTable(8)">EDU</th>
+                                <th onclick="sortTable(8)">Audit Status</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="terminal-wrapper">
+            <div class="terminal-header" onclick="toggleTerminal()">
+                <span>System Logs</span>
+                <span id="termToggle">[-]</span>
+            </div>
+            <div id="terminal"><div>> Ready for sequence.</div></div>
+        </div>
+    </div>
+
+    <!-- MODAL -->
+    <div id="detailModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 style="margin:0; font-size:1rem; font-weight: 700;">Audit Details</h2>
+                <button class="btn btn-secondary" onclick="closeModal()" style="width:auto; margin:0; padding:6px 20px;">Close (Esc)</button>
+            </div>
+            <div class="modal-body">
+                <!-- LEFT COLUMN -->
+                <div class="col-cr" id="colCR">
+                    <h3 class="section-title title-cr">Billing Data (CentralReach)</h3>
+                    <div id="crContent"></div>
+                </div>
+
+                <!-- RIGHT COLUMN -->
+                <div class="col-cat" id="colCat">
+                    <h3 class="section-title title-cat">Clinical Documentation (Catalyst)</h3>
+                    
+                    <div id="catContent">
+                        <div id="aiSection"></div>
+                        <div id="catMeta"></div>
+
+                        <h3 class="section-title title-cat">Clinical & Treatment Details</h3>
+                        <div id="catClinical"></div>
+
+                        <h3 class="section-title title-cat">Behavior Data</h3>
+                        <div class="data-block" id="catBehaviors"></div>
+
+                        <h3 class="section-title title-cat">Narrative & Barriers</h3>
+                        <div class="data-block" id="catNarrative"></div>
+
+                        <h3 class="section-title title-cat">Skill Data</h3>
+                        <div class="data-block" id="catSkills"></div>
+                    </div>
+
+                    <!-- ERROR MESSAGE CONTAINER -->
+                    <div id="errorContent" style="display:none; text-align: center; padding: 40px; border: 2px dashed var(--danger); border-radius: 12px; margin-top: 20px; background: rgba(239, 68, 68, 0.05);">
+                        <h3 style="color:var(--danger); margin-bottom: 10px;">⚠️ AUDIT FAILED / NOTE MISSING</h3>
+                        <p id="errorReason" style="font-size: 0.9rem; color: #f87171;"></p>
+                    </div>
+                    
+                    <!-- SHARED SCREENSHOT CONTAINER -->
+                    <div id="screenshotContainer"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // RESOURCE MONITOR
+        function updateResources() {
+            fetch('/api/resources')
+                .then(r => r.json())
+                .then(data => {
+                    const cpu = document.getElementById('cpu-val');
+                    const ram = document.getElementById('ram-val');
+                    
+                    cpu.innerText = data.cpu + '%';
+                    ram.innerText = `${data.ram_used_gb}/${data.ram_total_gb} GB (${data.ram_percent}%)`;
+                    
+                    // Color Logic
+                    cpu.className = data.cpu > 80 ? 'res-val res-crit' : (data.cpu > 50 ? 'res-val res-warn' : 'res-val');
+                    ram.className = data.ram_percent > 85 ? 'res-val res-crit' : (data.ram_percent > 70 ? 'res-val res-warn' : 'res-val');
+                })
+                .catch(e => console.log("ResMon Error:", e));
+        }
+        setInterval(updateResources, 2000);
+        updateResources();
+
+        const terminal = document.getElementById('terminal');
+        const modal = document.getElementById('detailModal');
+        const dataTable = document.getElementById('dataTable');
+        let cntLow = 0, cntHigh = 0, totalItems = 0, processedItems = 0;
+        let rowDataMap = {}, startTime = null, timerInterval = null;
+        let selectedRowIndex = -1, activeFilter = 'all', chart = null, complianceData = [];
+
+        function showView(v) {
+            document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+            if (event) event.target.classList.add('active');
+            
+            document.getElementById('mainLayout').style.display = 'none';
+            document.getElementById('analyticsView').style.display = 'none';
+            document.getElementById('complianceView').style.display = 'none';
+
+            if (v === 'analytics') {
+                document.getElementById('analyticsView').style.display = 'grid';
+                updateAnalytics();
+            } else if (v === 'compliance') {
+                document.getElementById('complianceView').style.display = 'grid';
+                renderOverlaps();
+            } else {
+                document.getElementById('mainLayout').style.display = 'grid';
+            }
+        }
+
+        function renderOverlaps() {
+            const container = document.getElementById('overlapCardsContainer');
+            document.getElementById('totalOverlaps').innerText = `${complianceData.length} SESSIONS AFFECTED`;
+            
+            if (complianceData.length === 0) {
+                container.innerHTML = '<div class="control-group">No compliance issues detected in this run.</div>';
+                return;
+            }
+
+            // Group by the FIRST conflict ID mentioned in the string
+            // (One session could technically overlap twice, but we group by primary conflict)
+            const conflictGroups = {};
+            complianceData.forEach(d => {
+                const ids = (d.Conflict_ID || "").split(" ");
+                ids.forEach(cid => {
+                    if (!cid) return;
+                    if (!conflictGroups[cid]) conflictGroups[cid] = [];
+                    // Avoid adding the exact same row object twice to one group
+                    if (!conflictGroups[cid].some(s => s.Id === d.Id)) {
+                        conflictGroups[cid].push(d);
+                    }
+                });
+            });
+
+            container.innerHTML = Object.entries(conflictGroups).map(([cid, sessions]) => {
+                const date = sessions[0].DateOfService;
+                const type = sessions[0].Overlap_Issue;
+
+                return `
+                <div class="control-group" style="border-left: 4px solid var(--danger);">
+                    <div style="font-weight:700; color:var(--text-main); margin-bottom:15px; font-size:0.9rem; border-bottom:1px solid var(--border); padding-bottom:10px; display:flex; justify-content:space-between;">
+                        <span>${type}</span>
+                        <span style="color:var(--text-muted);">${date}</span>
+                    </div>
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: stretch;">
+                        ${sessions.map((s, idx) => `
+                            <div style="background:rgba(239, 68, 68, 0.05); padding:15px; border-radius:8px; border:1px solid rgba(239, 68, 68, 0.2);">
+                                <div style="font-size:0.65rem; text-transform:uppercase; color:var(--text-muted); margin-bottom:5px;">Participant ${idx + 1}</div>
+                                <div style="font-weight:700; font-size:0.9rem; margin-bottom:3px; color:var(--primary);">${s.ProviderFirstName} ${s.ProviderLastName} (RBT)</div>
+                                <div style="font-weight:700; font-size:0.9rem; margin-bottom:8px;">${s.ClientFirstName} ${s.ClientLastName} (Client)</div>
+                                <div style="font-family:monospace; color:#f87171; font-weight:700; font-size:0.95rem; background:rgba(0,0,0,0.2); padding:5px; border-radius:4px; text-align:center;">
+                                    ${s.TimeWorkedFrom} - ${s.TimeWorkedTo}
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `}).join('');
+        }
+
+        function updateAnalytics() {
+            const providers = {}, cpts = {}, riskLevels = { 1:0, 2:0, 3:0, 4:0, 5:0 };
+            let total = 0, passed = 0;
+
+            Object.values(rowDataMap).forEach(d => {
+                const prov = `${d.ProviderFirstName} ${d.ProviderLastName}`;
+                const cpt = d.ProcedureCode;
+                const risk = parseInt(d.Risk_Level) || 1;
+                
+                total++;
+                if (risk <= 2 && !(d.CAT_Status || "").includes("MISSING")) passed++;
+                if (risk >= 1 && risk <= 5) riskLevels[risk]++;
+
+                if (!providers[prov]) providers[prov] = { total: 0, fail: 0 };
+                if (!cpts[cpt]) cpts[cpt] = { total: 0, fail: 0 };
+                
+                providers[prov].total++;
+                cpts[cpt].total++;
+                if (risk >= 4 || (d.CAT_Status || "").includes("MISSING")) {
+                    providers[prov].fail++;
+                    cpts[cpt].fail++;
+                }
+            });
+
+            const score = total > 0 ? Math.round((passed / total) * 100) : 0;
+            const healthEl = document.getElementById('healthScore');
+            healthEl.innerText = score + "%";
+            healthEl.style.color = score > 85 ? 'var(--success)' : (score > 60 ? 'var(--warning)' : 'var(--danger)');
+
+            if (chart) chart.destroy();
+            const ctx = document.getElementById('riskChart').getContext('2d');
+            chart = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['Risk 1', 'Risk 2', 'Risk 3', 'Risk 4', 'Risk 5'],
+                    datasets: [{
+                        data: Object.values(riskLevels),
+                        backgroundColor: ['#10b981', '#34d399', '#f59e0b', '#f87171', '#ef4444'],
+                        borderWidth: 0
+                    }]
+                },
+                options: { maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { color: '#94a3b8' } } } }
+            });
+
+            const sortedProvs = Object.entries(providers).sort((a, b) => b[1].fail - a[1].fail).slice(0, 5);
+            const sortedCPTs = Object.entries(cpts).sort((a, b) => b[1].fail - a[1].fail);
+
+            document.getElementById('topRBTs').innerHTML = sortedProvs.map(([name, stats]) => `
+                <div style="display:flex; justify-content:space-between; margin-bottom:8px; align-items:center;">
+                    <span style="font-weight:600; font-size:0.8rem;">${name}</span>
+                    <span class="badge ${stats.fail > 0 ? 'badge-risk-5' : 'badge-risk-1'}" style="font-size:0.6rem;">${stats.fail} Failures</span>
+                </div>
+                <div style="width:100%; height:4px; background:rgba(255,255,255,0.05); border-radius:2px; margin-bottom:12px;">
+                    <div style="width:${(stats.fail/stats.total)*100}%; height:100%; background:var(--danger); border-radius:2px;"></div>
+                </div>
+            `).join('');
+
+            document.getElementById('topCPTs').innerHTML = sortedCPTs.map(([code, stats]) => `
+                <div style="background:var(--bg-card); padding:12px; border-radius:8px; border:1px solid var(--border);">
+                    <div style="font-family:monospace; color:var(--primary); font-weight:700;">${code}</div>
+                    <div style="color:var(--text-muted); font-size:0.7rem; margin-top:5px;">${Math.round((stats.fail/stats.total)*100)}% Failure Rate</div>
+                </div>
+            `).join('');
+        }
+
+        function setFilter(f) {
+            activeFilter = f;
+            document.querySelectorAll('.table-tools .btn').forEach(btn => {
+                if (btn.getAttribute('onclick') === `setFilter('${f}')`) {
+                    btn.classList.add('btn-primary');
+                    btn.classList.remove('btn-secondary');
+                } else {
+                    btn.classList.add('btn-secondary');
+                    btn.classList.remove('btn-primary');
+                }
+            });
+            filterTable();
+        }
+
+        function filterTable() {
+            const q = document.getElementById('tableSearch').value.toLowerCase();
+            const rows = document.querySelectorAll('#dataTable tbody tr');
+            let v = 0;
+            rows.forEach(r => { 
+                const data = rowDataMap[r.dataset.id];
+                if (!data) return;
+                const text = r.innerText.toLowerCase();
+                const status = (data.CAT_Status || "").toUpperCase();
+                const risk = parseInt(data.Risk_Level) || 0;
+                let matchesFilter = true;
+                if (activeFilter === 'high') matchesFilter = (risk >= 4);
+                else if (activeFilter === 'mismatch') matchesFilter = status.includes('MISMATCH');
+                else if (activeFilter === 'missing') matchesFilter = status.includes('MISSING') || status.includes('NOT FOUND');
+                const matchesSearch = text.includes(q);
+                const show = matchesFilter && matchesSearch;
+                r.style.display = show ? '' : 'none';
+                if(show) v++;
+            });
+            document.getElementById('visibleCount').innerText = `Showing ${v} of ${rows.length} entries`;
+        }
+
+        function sortTable(n) {
+            const table = document.getElementById("dataTable");
+            const tbody = table.querySelector('tbody');
+            const rows = Array.from(tbody.rows);
+            const isAscending = table.dataset.sortCol === n.toString() && table.dataset.sortDir === 'asc';
+            
+            rows.sort((a, b) => {
+                let x = a.cells[n].innerText.toLowerCase();
+                let y = b.cells[n].innerText.toLowerCase();
+                
+                // Risk numeric sort for status column (8)
+                if (n === 8) {
+                    const dataX = rowDataMap[a.dataset.id] || {};
+                    const dataY = rowDataMap[b.dataset.id] || {};
+                    const rx = parseInt(dataX.Risk_Level) || 0;
+                    const ry = parseInt(dataY.Risk_Level) || 0;
+                    return isAscending ? ry - rx : rx - ry;
+                }
+                if (x < y) return isAscending ? 1 : -1;
+                if (x > y) return isAscending ? -1 : 1;
+                return 0;
+            });
+            table.dataset.sortCol = n;
+            table.dataset.sortDir = isAscending ? 'desc' : 'asc';
+            rows.forEach(row => tbody.appendChild(row));
+        }
+
+        function showToast(msg, type='info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type}`;
+            toast.style.cssText = "min-width: 250px; padding: 15px; border-radius: 8px; background: var(--bg-card); border-left: 5px solid "+(type==='success'?'var(--success)':'var(--danger)')+"; margin-bottom: 10px; animation: slideIn 0.3s forwards;";
+            toast.innerHTML = `<span>${msg}</span>`;
+            container.appendChild(toast);
+            setTimeout(() => { toast.remove(); }, 3500);
+        }
+
+        function handleFile(file, type) {
+            if (!file) return;
+            const formData = new FormData();
+            formData.append('file', file);
+            fetch(type === 'xlsx' ? '/api/upload_report' : '/api/upload_csv', {method: 'POST', body: formData})
+                .then(r => r.json()).then(d => { 
+                    showToast(d.msg, 'success');
+                    if (type === 'csv') document.getElementById('btnCat').disabled = false;
+                });
+        }
+
+        function triggerReprocess() { document.getElementById('xlsxFile').click(); }
+
+        const evtSource = new EventSource("/stream");
+        
+        function processDataItem(data) {
+            if (data.type === 'meta' && data.total_rows) {
+                totalItems = data.total_rows;
+                updateHeaderMeta();
+                return;
+            }
+            if (data.type === 'compliance_data' && data.overlaps) {
+                complianceData = data.overlaps;
+                return;
+            }
+            if (data.msg) {
+                const div = document.createElement('div');
+                div.innerHTML = `<span style="color:#64748b">[${new Date().toLocaleTimeString()}]</span> ${data.msg}`;
+                if(data.type === 'error') div.style.color = 'var(--danger)';
+                if(data.type === 'success') div.style.color = 'var(--success)';
+                terminal.appendChild(div);
+                terminal.scrollTop = terminal.scrollHeight;
+                if (data.msg.includes("[Win")) document.getElementById('tickerText').innerText = data.msg.split("] ")[1];
+
+                // AUTO-HIDE SIDEBAR ON START
+                if (data.msg.includes("Starting") || data.msg.includes("Harvesting")) {
+                    document.getElementById('mainLayout').classList.add('sidebar-hidden');
+                }
+
+                // Parse standard progress logs [X/Y]
+                const progMatch = data.msg.match(/\[(\d+)\/(\d+)\]/);
+                if (progMatch) {
+                    processedItems = parseInt(progMatch[1]);
+                    totalItems = parseInt(progMatch[2]);
+                    updateHeaderMeta();
+                }
+
+                // INCREMENTAL ADJUSTMENT
+                if (data.msg.includes("Incremental Audit:") && data.msg.includes("Skipping")) {
+                    const match = data.msg.match(/Audit:\s*(\d+)/);
+                    if (match) {
+                        const skipped = parseInt(match[1]);
+                        totalItems = Math.max(0, totalItems - skipped);
+                        updateHeaderMeta();
+                    }
+                }
+            }
+            if (data.msg && data.msg.includes("Starting Audit") && !startTime) {
+                startTime = new Date();
+                timerInterval = setInterval(updateTimer, 1000);
+                document.getElementById('mainLayout').classList.add('sidebar-hidden');
+                document.getElementById('botTicker').classList.remove('d-none');
+                document.getElementById('botStatus').innerText = "AUDITING";
+            }
+            if(data.extracted) {
+                const id = 'row_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                rowDataMap[id] = data.extracted;
+                const risk = parseInt(data.extracted.Risk_Level) || 0;
+                let badgeClass = 'badge-fail', statusText = 'NOT FOUND', icon = '❓';
+                const catStatus = (data.extracted.CAT_Status || "").toUpperCase();
+                if (catStatus.includes("NOT FOUND") || catStatus.includes("NOTE MISSING")) {
+                    cntHigh++; statusText = 'MISSING'; icon = '❌';
+                } else if (risk > 0) {
+                    badgeClass = `badge-risk-${risk}`;
+                    statusText = `RISK ${risk}`;
+                    if (risk <= 2) { cntLow++; icon = '✅'; } 
+                    else { cntHigh++; icon = '⚠️'; }
+                } else { cntHigh++; }
+                processedItems++;
+                updateHeaderMeta();
+                const adlClass = data.extracted.ADL_Status === 'YES' ? 'badge-risk-5' : (data.extracted.ADL_Status === 'QUESTIONABLE' ? 'badge-risk-3' : 'badge-risk-1');
+                const eduClass = data.extracted.Educational_Status === 'YES' ? 'badge-risk-4' : 'badge-risk-1';
+
+                const aiClass = data.extracted.Is_AI_Note === 'Yes' ? 'badge-risk-3' : 'badge-fail';
+                
+                const row = `<tr data-id="${id}" onclick="selectRow(this)">
+                    <td><button onclick="showDetails('${id}')" class="btn btn-secondary" style="padding:4px 8px; font-size:0.65rem; width:auto; margin:0;">View</button></td>
+                    <td style="font-weight:700;">${data.extracted.ClientFirstName} ${data.extracted.ClientLastName}</td>
+                    <td>${data.extracted.ProviderFirstName} ${data.extracted.ProviderLastName}</td>
+                    <td><div>${data.extracted.DateOfService}</div><div style="font-size:0.65rem; color:var(--text-muted);">${data.extracted.TimeWorkedFrom} - ${data.extracted.TimeWorkedTo}</div></td>
+                    <td><code>${data.extracted.ProcedureCode}</code></td>
+                    <td><span class="badge ${aiClass}">${data.extracted.Is_AI_Note || 'No'}</span></td>
+                    <td><span class="badge ${data.extracted.POS_Status === 'MISMATCH' ? 'badge-risk-4' : 'badge-risk-1'}">${data.extracted.POS_Status || 'MATCH'}</span></td>
+                    <td><span class="badge ${adlClass}">${data.extracted.ADL_Status || 'NO'}</span></td>
+                    <td><span class="badge ${eduClass}">${data.extracted.Educational_Status || 'NO'}</span></td>
+                    <td><span class="badge ${badgeClass}" title="${data.extracted.AI_Reason || 'No feedback.'}">${icon} ${statusText}</span></td>
+                </tr>`;
+                document.querySelector('#dataTable tbody').insertAdjacentHTML('afterbegin', row);
+            }
+        }
+
+        evtSource.onmessage = function(e) {
+            if (!e.data || e.data.trim() === ": keep-alive") return;
+            processDataItem(JSON.parse(e.data));
+            filterTable();
+        };
+
+        function resetSession() {
+            if(confirm("Clear current session and results?")) {
+                fetch('/api/clear_session', {method: 'POST'}).then(() => {
+                    rowDataMap = {};
+                    complianceData = [];
+                    cntLow = 0; cntHigh = 0; totalItems = 0; processedItems = 0;
+                    startTime = null;
+                    if (timerInterval) clearInterval(timerInterval);
+                    document.querySelector('#dataTable tbody').innerHTML = '';
+                    document.getElementById('botStatus').innerText = "READY";
+                    document.getElementById('botStatus').className = "badge badge-risk-1";
+                    document.getElementById('botTicker').classList.add('d-none');
+                    updateHeaderMeta();
+                    if (chart) chart.destroy();
+                    showToast("Session Cleared", "success");
+                });
+            }
+        }
+
+        function updateHeaderMeta() {
+            document.getElementById('cntLow').innerText = cntLow;
+            document.getElementById('cntHigh').innerText = cntHigh;
+            document.getElementById('processedCount').innerText = `${processedItems} / ${totalItems}`;
+            const perc = totalItems > 0 ? (processedItems / totalItems) * 100 : 0;
+            document.getElementById('progressBar').style.width = perc + "%";
+        }
+
+        function updateTimer() {
+            if (!startTime || totalItems === 0) return;
+            const elapsed = Math.floor((new Date() - startTime) / 1000);
+            document.getElementById('timeElapsed').innerText = formatTime(elapsed);
+            if (processedItems > 0) {
+                const remaining = Math.floor((elapsed / processedItems) * (totalItems - processedItems));
+                document.getElementById('timeRemaining').innerText = formatTime(remaining);
+            }
+        }
+        function formatTime(s) { return new Date(s * 1000).toISOString().substr(11, 8); }
+
+        function selectRow(el) {
+            document.querySelectorAll('tr').forEach(r => r.classList.remove('selected'));
+            el.classList.add('selected');
+            const rows = Array.from(document.querySelectorAll('#dataTable tbody tr:not([style*="display: none"])'));
+            selectedRowIndex = rows.indexOf(el);
+        }
+
+        window.onkeydown = (e) => {
+            if (modal.style.display === "block") return;
+            const rows = Array.from(document.querySelectorAll('#dataTable tbody tr:not([style*="display: none"])'));
+            if (e.key === "ArrowDown") {
+                selectedRowIndex = Math.min(selectedRowIndex + 1, rows.length - 1);
+                rows[selectedRowIndex].click(); rows[selectedRowIndex].scrollIntoView({block: 'nearest'});
+            } else if (e.key === "ArrowUp") {
+                selectedRowIndex = Math.max(selectedRowIndex - 1, 0);
+                rows[selectedRowIndex].click(); rows[selectedRowIndex].scrollIntoView({block: 'nearest'});
+            } else if (e.key === "Enter" && selectedRowIndex !== -1) {
+                showDetails(rows[selectedRowIndex].dataset.id);
+            }
+        };
+
+        function showDetails(id) {
+            const d = rowDataMap[id];
+            const isMissing = d.CAT_Status.includes("NOT FOUND") || d.CAT_Status.includes("NOTE MISSING");
+            document.getElementById('crContent').innerHTML = `
+                <div class="detail-row"><span class="detail-label">Billing ID</span><span class="detail-val">${d.Id}</span></div>
+                <div class="detail-row"><span class="detail-label">Client</span><span class="detail-val">${d.ClientFirstName} ${d.ClientLastName}</span></div>
+                <div class="detail-row"><span class="detail-label">Provider</span><span class="detail-val">${d.ProviderFirstName} ${d.ProviderLastName}</span></div>
+                <div class="detail-row"><span class="detail-label">Date</span><span class="detail-val">${d.DateOfService}</span></div>
+                <div class="detail-row"><span class="detail-label">Time</span><span class="detail-val">${d.TimeWorkedFrom} - ${d.TimeWorkedTo}</span></div>
+                <div class="detail-row"><span class="detail-label">CPT Code</span><span class="detail-val">${d.ProcedureCode}</span></div>
+                <div class="detail-row"><span class="detail-label">Insurance</span><span class="detail-val">${d.PayorName}</span></div>
+                <div class="detail-row"><span class="detail-label">Educational?</span><span class="detail-val" style="color:${d.Educational==='Yes'?'var(--warning)':'var(--success)'}">${d.Educational || 'No'}</span></div>
+                <div class="detail-row"><span class="detail-label">CR Place of Service</span><span class="detail-val">${d.LocationDescription || 'N/A'}</span></div>
+                <div style="margin-top:20px;"><div class="detail-label">Service Address (CR)</div><div style="color:white; margin-top:5px; font-size:0.85rem;">${d.Full_Address || 'N/A'}</div></div>
+            `;
+            document.getElementById('screenshotContainer').innerHTML = '';
+            const catContent = document.getElementById('catContent');
+            const errorContent = document.getElementById('errorContent');
+            if (isMissing) {
+                catContent.style.display = 'none'; errorContent.style.display = 'block';
+                document.getElementById('errorReason').innerText = d.AI_Reason || "Manual Verification Required";
+            } else {
+                catContent.style.display = 'block'; errorContent.style.display = 'none';
+                const risk = parseInt(d.Risk_Level) || 0;
+                let aiHtml = '';
+                if(risk > 0) {
+                    let riskColor = risk <= 2 ? 'var(--risk-low)' : (risk === 3 ? 'var(--risk-med)' : 'var(--risk-high)');
+                    aiHtml = `<div style="background: rgba(15, 23, 42, 0.8); border: 1px solid var(--border); border-left: 4px solid ${riskColor}; padding: 20px; border-radius: 8px; margin-bottom: 20px;">
+                        <div style="color: ${riskColor}; font-weight: 800; font-size: 1.1rem; text-transform: uppercase; margin-bottom: 8px;">RISK LEVEL: ${risk}</div>
+                        <div style="font-size: 0.95rem; line-height: 1.5;">${d.AI_Reason || 'No reasoning provided.'}</div>
+                    </div>`;
+                }
+                document.getElementById('aiSection').innerHTML = aiHtml;
+                let sigDisplay = d.CAT_Signature && d.CAT_Signature.startsWith('data:image') 
+                    ? `<img src="${d.CAT_Signature}" class="sig-img">` 
+                    : `<span style="color:${d.CAT_Signature==='None'?'var(--danger)':'var(--success)'}">${d.CAT_Signature}</span>`;
+                const catMetaList = [
+                    { label: "Mapped Name", val: d.Catalyst_Mapped_Name },
+                    { label: "Catalyst Site", val: d.Catalyst_Site },
+                    { label: "Is AI Note?", val: d.Is_AI_Note },
+                    { label: "Note Date", val: d.CAT_Date },
+                    { label: "Session Time", val: d.CAT_Session_Time },
+                    { label: "Provider", val: d.CAT_Provider },
+                    { label: "Session Type", val: d.CAT_Session_Type },
+                    { label: "1:1 Status", val: d.CAT_1_to_1 },
+                    { label: "Diagnosis", val: d.CAT_Diagnosis },
+                    { label: "Place of Service", val: d.CAT_Place_Of_Service },
+                    { label: "Location", val: d.CAT_Location }
+                ];
+
+                let metaHtml = '';
+                catMetaList.forEach(m => {
+                    const v = (m.val || '').toString().toUpperCase();
+                    if (v && v !== 'N/A' && v !== 'NOT FOUND' && !v.includes('AI TEMPLATE')) {
+                        let style = '';
+                        if (m.label === 'Catalyst Site') style = 'style="color:var(--cr-header); font-weight:700;"';
+                        if (m.label === 'Is AI Note?') style = `style="color:${d.Is_AI_Note==='Yes'?'var(--cat-header)':'var(--text-muted)'}"`;
+                        if (m.label === 'Place of Service' && d.POS_Status === 'MISMATCH') style = 'style="color:var(--danger)"';
+                        
+                        metaHtml += `<div class="detail-row"><span class="detail-label">${m.label}</span><span class="detail-val" ${style}>${m.val}</span></div>`;
+                    }
+                });
+
+                document.getElementById('catMeta').innerHTML = metaHtml + `
+                    <div class="detail-row" style="align-items:center;"><span class="detail-label">Signature</span>${sigDisplay}</div>
+                `;
+                
+                // Hide Clinical Details for AI Notes or if empty
+                const catClinical = document.getElementById('catClinical');
+                const clinicalHeader = catClinical.previousElementSibling; // The H3 tag
+                
+                if (d.Is_AI_Note === 'Yes') {
+                    catClinical.style.display = 'none';
+                    if (clinicalHeader) clinicalHeader.style.display = 'none';
+                    catClinical.innerHTML = ''; 
+                } else {
+                    catClinical.style.display = 'block';
+                    if (clinicalHeader) clinicalHeader.style.display = 'block';
+                    catClinical.innerHTML = `
+                        <div class="field-box"><span class="field-label">Goals</span><div class="field-content">${d.CAT_Goals ? d.CAT_Goals.replace(/,/g, ',<br>') : 'None'}</div></div>
+                        <div class="field-box"><span class="field-label">Interventions</span><div class="field-content">${d.CAT_Techniques ? d.CAT_Techniques.replace(/,/g, ',<br>') : 'None'}</div></div>
+                        <div class="detail-row"><span class="detail-label">Client Response</span><span class="detail-val">${d.CAT_Client_Response || 'None'}</span></div>
+                        <div class="detail-row"><span class="detail-label">Progress</span><span class="detail-val">${d.CAT_Progress || 'None'}</span></div>
+                        <div class="detail-row"><span class="detail-label">Atypical Behaviors</span><span class="detail-val">${d.CAT_Atypical || 'None'}</span></div>
+                    `;
+                }
+
+                document.getElementById('catBehaviors').innerHTML = d.CAT_Behaviors ? d.CAT_Behaviors.replace(/\|/g, '<br>') : "No Behavior Data Found";
+                document.getElementById('catNarrative').innerHTML = `<b>Note:</b> ${d.CAT_Narrative_Notes || 'None'}<br><br><b>Barriers:</b> ${d.CAT_Barriers || 'None'}`;
+                document.getElementById('catSkills').innerHTML = d.CAT_Skill_Data ? d.CAT_Skill_Data.replace(/\|/g, '<br>') : 'None';
+            }
+            if (d.Screenshot_Filename) {
+                const img = document.createElement('img'); img.src = `/screenshots/${d.Screenshot_Filename}`;
+                img.className = 'screenshot-img'; document.getElementById('screenshotContainer').appendChild(img);
+            }
+            modal.style.display = "block";
+        }
+
+        function closeModal() { modal.style.display = "none"; }
+        window.onclick = (e) => { if (e.target == modal) closeModal(); }
+        function toggleTerminal() { const t = document.getElementById('terminal'); t.style.display = t.style.display==='none'?'block':'none'; }
+        function startCatalyst() { 
+            document.getElementById('mainLayout').classList.add('sidebar-hidden');
+            document.getElementById('botStatus').innerText = "AUDITING";
+            document.getElementById('btnCat').disabled = true;
+            document.getElementById('btnPause').disabled = false;
+            fetch('/api/start_catalyst', {method: 'POST'}); 
+        }
+        function forceReport() {
+            const type = document.getElementById('reportType').value;
+            if(confirm(`Are you sure you want to FORCE generate and email the ${type.toUpperCase()} report(s) immediately? This will use whatever data has been collected so far.`)) {
+                fetch('/api/force_report', {
+                    method: 'POST', 
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({type: type})
+                })
+                .then(r => r.json())
+                .then(d => showToast(d.msg, d.status === 'success' ? 'success' : 'error'));
+            }
+        }
+        function togglePause() { fetch('/api/toggle_pause', {method: 'POST'}); }
+    </script>
+</body>
+</html>

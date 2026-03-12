@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audit History</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-dark: #0b0f1a;
+            --bg-card: #161e2d;
+            --bg-hover: #1e293b;
+            --text-main: #f1f5f9;
+            --text-muted: #94a3b8;
+            --primary: #3b82f6;
+            --border: rgba(255, 255, 255, 0.08);
+            --success: #10b981;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+        }
+
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background: var(--bg-dark); 
+            color: var(--text-main); 
+            margin: 0; 
+            padding: 0; 
+            height: 100vh; 
+            display: flex;
+        }
+
+        /* Sidebar */
+        .sidebar {
+            width: 250px;
+            background: var(--bg-card);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .sidebar-header {
+            padding: 20px;
+            border-bottom: 1px solid var(--border);
+            font-weight: 700;
+            color: var(--primary);
+            font-size: 1.1rem;
+        }
+
+        .file-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 10px;
+        }
+
+        .file-item {
+            padding: 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            margin-bottom: 5px;
+            transition: background 0.2s;
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            font-family: 'JetBrains Mono', monospace;
+        }
+        .file-item:hover { background: var(--bg-hover); color: var(--text-main); }
+        .file-item.active { background: rgba(59, 130, 246, 0.2); color: var(--primary); border: 1px solid rgba(59, 130, 246, 0.4); }
+
+        /* Main Content */
+        .main {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            padding: 20px;
+            overflow: hidden;
+        }
+
+        .toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 20px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .session-title { font-size: 1.2rem; font-weight: 600; }
+        .session-meta { font-size: 0.8rem; color: var(--text-muted); }
+
+        .btn {
+            background: var(--bg-card);
+            color: white;
+            border: 1px solid var(--border);
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.8rem;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .btn:hover { background: var(--bg-hover); border-color: var(--primary); }
+        .btn-download { background: var(--success); color: black; border: none; font-weight: 700; }
+        .btn-download:hover { opacity: 0.9; }
+
+        /* Table */
+        .table-container {
+            flex: 1;
+            overflow-y: auto;
+            background: var(--bg-card);
+            border-radius: 8px;
+            border: 1px solid var(--border);
+        }
+
+        table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+        th { text-align: left; padding: 12px; background: var(--bg-hover); color: var(--text-muted); position: sticky; top: 0; }
+        td { padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        tr:hover { background: rgba(255,255,255,0.02); }
+
+        /* Badges */
+        .badge { padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 0.7rem; }
+        .risk-1 { color: var(--success); background: rgba(16, 185, 129, 0.15); }
+        .risk-2 { color: #60a5fa; background: rgba(96, 165, 250, 0.15); }
+        .risk-3 { color: var(--warning); background: rgba(245, 158, 11, 0.15); }
+        .risk-4, .risk-5, .risk-6 { color: var(--danger); background: rgba(239, 68, 68, 0.15); }
+
+    </style>
+</head>
+<body>
+
+    <div class="sidebar">
+        <div class="sidebar-header">🗄️ Archives</div>
+        <div class="file-list" id="fileList">
+            <div style="padding:20px; text-align:center; color:gray;">Loading...</div>
+        </div>
+    </div>
+
+    <div class="main">
+        <div class="toolbar">
+            <div>
+                <div class="session-title" id="currentSession">Select a Session</div>
+                <div class="session-meta" id="currentMeta">No data loaded</div>
+            </div>
+            <div id="actions" style="display:none;">
+                <a id="btnDownload" href="#" class="btn btn-download">📥 Download Excel</a>
+            </div>
+        </div>
+
+        <div class="table-container">
+            <table id="historyTable">
+                <thead>
+                    <tr>
+                        <th>Time</th>
+                        <th>Client</th>
+                        <th>Provider</th>
+                        <th>Service</th>
+                        <th>Risk</th>
+                        <th>Status</th>
+                        <th>Site</th>
+                    </tr>
+                </thead>
+                <tbody id="tableBody">
+                    <tr><td colspan="7" style="text-align:center; padding:40px; color:gray;">Select a file from the sidebar to view data.</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        let currentFile = "";
+
+        // Load File List
+        fetch('/api/history/list')
+            .then(r => r.json())
+            .then(data => {
+                const list = document.getElementById('fileList');
+                list.innerHTML = "";
+                if (data.files && data.files.length > 0) {
+                    data.files.forEach(f => {
+                        const div = document.createElement('div');
+                        div.className = 'file-item';
+                        // Format filename: Archive_2026-02-18_14-30-00.json
+                        const display = f.replace('Archive_', '').replace('.json', '').replace('_', ' ').replace(/-/g, '/').replace(' ', ' @ ');
+                        div.innerText = display;
+                        div.onclick = () => loadSession(f, div);
+                        list.appendChild(div);
+                    });
+                } else {
+                    list.innerHTML = "<div style='padding:20px; color:gray;'>No archives found.</div>";
+                }
+            });
+
+        function loadSession(filename, el) {
+            // Highlight
+            document.querySelectorAll('.file-item').forEach(x => x.classList.remove('active'));
+            el.classList.add('active');
+            
+            document.getElementById('currentSession').innerText = "Loading...";
+            document.getElementById('tableBody').innerHTML = "<tr><td colspan='7' style='text-align:center; padding:20px;'>Fetching Data...</td></tr>";
+            
+            fetch(`/api/history/load/${filename}`)
+                .then(r => r.json())
+                .then(data => {
+                    currentFile = filename;
+                    renderData(data, filename);
+                })
+                .catch(e => {
+                    document.getElementById('currentSession').innerText = "Error Loading File";
+                    alert(e);
+                });
+        }
+
+        function renderData(data, filename) {
+            document.getElementById('currentSession').innerText = "Session: " + filename.replace('.json', '');
+            document.getElementById('actions').style.display = 'block';
+            document.getElementById('btnDownload').href = `/api/history/download_report/${filename}`;
+            
+            const tbody = document.getElementById('tableBody');
+            tbody.innerHTML = "";
+            
+            // Extract RBT Data (Main Audit)
+            // History structure: { "rbt": [ {msg:..., extracted:{...}}, ... ] }
+            const rbtLogs = data.rbt || [];
+            let count = 0;
+            
+            // Filter only extracted items
+            const items = rbtLogs.filter(x => x.extracted).map(x => x.extracted);
+            
+            document.getElementById('currentMeta').innerText = `${items.length} Records Found`;
+
+            items.forEach(item => {
+                const tr = document.createElement('tr');
+                
+                const risk = parseInt(item.Risk_Level || 0);
+                let badgeClass = 'risk-1';
+                if (risk >= 4) badgeClass = 'risk-4';
+                else if (risk == 3) badgeClass = 'risk-3';
+                else if (risk == 2) badgeClass = 'risk-2';
+
+                tr.innerHTML = `
+                    <td style="font-family:monospace; color:var(--text-muted);">${item.TimeWorkedFrom || ''}</td>
+                    <td style="font-weight:600;">${item.ClientFirstName} ${item.ClientLastName}</td>
+                    <td>${item.ProviderFirstName} ${item.ProviderLastName}</td>
+                    <td>${item.ProcedureCode}</td>
+                    <td><span class="badge ${badgeClass}">LEVEL ${risk}</span></td>
+                    <td>${item.CAT_Status}</td>
+                    <td>${item.Ensora_Site || 'N/A'}</td>
+                `;
+                tbody.appendChild(tr);
+                count++;
+            });
+
+            if (count === 0) {
+                tbody.innerHTML = "<tr><td colspan='7' style='text-align:center; padding:40px; color:gray;'>No RBT data records found in this session log.</td></tr>";
+            }
+        }
+    </script>
+</body>
+</html>
