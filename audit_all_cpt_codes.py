@@ -939,50 +939,55 @@ def cancel_schedule():
 def api_start_all():
     print(Fore.CYAN + ">>> [API] START FULL AUDIT REQUEST RECEIVED")
     if controller.is_auditing:
-        print(Fore.YELLOW + ">>>[API] Audit Ignored: Already in progress.")
+        print(Fore.YELLOW + ">>> [API] Audit Ignored: Already in progress.")
         return jsonify({"status": "error", "msg": "Audit in progress"}), 409
 
+    # Handle both JSON and FormData robustly
     data = {}
+    file = None
+    file_type = None
+
     try:
         if request.is_json:
             data = request.get_json(silent=True) or {}
         else:
-            data = request.form.to_dict() or {}
+            # FormData (used by new Custom Modal)
+            data = request.form or {}
+            file = request.files.get('file') if request.files else None
+            file_type = data.get('file_type')
     except Exception as e:
-        print(f">>>[API] Request Parsing Error: {e}")
+        print(f">>> [API] Request Parsing Error: {e}")
         data = {}
 
-    rbt_locations = data.get('rbt_locations', data.get('locations',[]))
+    rbt_locations = data.get('rbt_locations', data.get('locations', []))
     if isinstance(rbt_locations, str):
-        try: rbt_locations = json.loads(rbt_locations)
-        except: rbt_locations =[]
+        try:
+            rbt_locations = json.loads(rbt_locations)
+        except:
+            rbt_locations = []
     
-    scheduling_locations = data.get('scheduling_locations', data.get('locations',[]))
+    scheduling_locations = data.get('scheduling_locations', data.get('locations', []))
     if isinstance(scheduling_locations, str):
-        try: scheduling_locations = json.loads(scheduling_locations)
-        except: scheduling_locations =[]
+        try:
+            scheduling_locations = json.loads(scheduling_locations)
+        except:
+            scheduling_locations = []
     
     run_bcba = str(data.get('run_bcba', 'true')).lower() == 'true'
     
+    # Handle File Upload
     rbt_csv = None
     scheduling_csv = None
 
-    # Handle File Upload Sent via JSON text blob
-    file_content = data.get('file_content')
-    file_type = data.get('file_type')
-
-    if file_content:
+    if file:
         filename = f"custom_upload_{int(time.time())}.csv"
         path = os.path.join(RBT_DOWNLOADS, filename)
-        
-        # Write the string content directly to a CSV file
-        with open(path, 'w', encoding='utf-8-sig') as f:
-            f.write(file_content)
-            
-        print(Fore.GREEN + f">>> [API] Saved custom JSON upload to {path} (Type: {file_type})")
+        file.save(path)
+        print(Fore.GREEN + f">>> [API] Saved custom upload to {path} (Type: {file_type})")
         
         if file_type == 'rbt':
             rbt_csv = path
+            # If user uploaded RBT CSV, they probably ONLY want to run RBT
             run_rbt = True
             run_scheduling = False
         elif file_type == 'scheduling':
@@ -990,11 +995,18 @@ def api_start_all():
             run_rbt = False
             run_scheduling = True
         else:
+            # Fallback
             run_rbt = True
             run_scheduling = True
     else:
-        run_rbt = data.get('run_rbt', len(rbt_locations) > 0)
-        run_scheduling = data.get('run_scheduling', len(scheduling_locations) > 0)
+        # Support for new custom run payload, fallback to old 'locations' array
+        if 'rbt_locations' in data or 'scheduling_locations' in data or 'run_bcba' in data:
+            run_rbt = data.get('run_rbt', len(rbt_locations) > 0)
+            run_scheduling = data.get('run_scheduling', len(scheduling_locations) > 0)
+        else:
+            run_rbt = True
+            run_scheduling = True
+            run_bcba = True
 
     threading.Thread(target=controller.start_full_concurrent_audit, kwargs={
         'target_locations': rbt_locations,
@@ -1005,7 +1017,6 @@ def api_start_all():
         'rbt_csv': rbt_csv,
         'scheduling_csv': scheduling_csv
     }).start()
-    
     return jsonify({"status": "started_all"})
 
 @app.route('/')
@@ -1245,39 +1256,27 @@ def index():
                 const rbtLocs = Array.from(document.querySelectorAll('.rbt-cb:checked')).map(cb => cb.value);
                 const schedLocs = Array.from(document.querySelectorAll('.sched-cb:checked')).map(cb => cb.value);
                 const runBcba = document.getElementById('run-bcba').checked;
-
-                if (rbtLocs.length === 0 && schedLocs.length === 0 && !runBcba && !uploadedFileContent) {
-                    showToast("⚠️ Please select at least one audit type to run.", "#ef4444");
-                    return;
-                }
+                const fileInput = document.getElementById('custom-csv');
 
                 closeModal();
 
-                // Build a pure JSON payload to bypass Form/Multipart corruption
-                const payload = {
-                    rbt_locations: rbtLocs,
-                    scheduling_locations: schedLocs,
-                    run_bcba: runBcba
-                };
-
-                if (uploadedFileContent) {
-                    payload.file_content = uploadedFileContent;
-                    payload.file_name = uploadedFileName;
-                    payload.file_type = uploadedFileType;
+                const formData = new FormData();
+                if (fileInput && fileInput.files[0]) {
+                    formData.append('file', fileInput.files[0]);
+                    formData.append('file_type', uploadedFileType);
                 }
+                // Stringify the arrays so they arrive as strings that can be JSON.parsed on the server
+                formData.append('rbt_locations', JSON.stringify(rbtLocs));
+                formData.append('scheduling_locations', JSON.stringify(schedLocs));
+                formData.append('run_bcba', runBcba.toString());
 
                 fetch('/api/start_all', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
+                    body: formData // Do NOT set Content-Type header; browser sets it automatically for FormData
                 })
-                .then(async r => {
-                    if (!r.ok) {
-                        let err = await r.text();
-                        showToast("⚠️ API Error: " + err, "#ef4444");
-                    } else {
-                        showToast("🚀 Custom Audit Started", "#22c55e");
-                    }
+                .then(res => {
+                    if (res.ok) showToast("🚀 Custom Audit Started", "#22c55e");
+                    else showToast("❌ Failed to start audit", "#ef4444");
                 })
                 .catch(e => showToast("⚠️ Network Error. Check console.", "#ef4444"));
             }
@@ -6596,6 +6595,7 @@ class UnifiedAuditController:
             grouped = df.groupby('Worker_Location')
 
             procs = [] # Unused in sequential mode but kept for reference if needed
+            global progress_counter
             progress_counter = multiprocessing.Value('i', 0)
             total_rows = len(df)
 
@@ -6890,6 +6890,7 @@ class UnifiedAuditController:
             chunks = [df.iloc[i:i + chunk_size] for i in range(0, len(df), chunk_size)]
 
             procs = []
+            global progress_counter
             progress_counter = multiprocessing.Value('i', 0)
             total_rows = len(df)
 
@@ -7384,6 +7385,7 @@ class UnifiedAuditController:
             chunks = [df.iloc[i:i + chunk_size] for i in range(0, len(df), chunk_size)]
 
             procs = []
+            global progress_counter
             progress_counter = multiprocessing.Value('i', 0)
             total_rows = len(df)
 
