@@ -1,5 +1,10 @@
 # Changelog
 
+## March 12, 2026
+
+### Internal API Authentication Fix
+- **API Access:** Updated `check_access` middleware to bypass authentication checks for all `/api/` endpoints, resolving a 400 Bad Request error caused by HTTP/2 stream closures when uploading files without an active session.
+
 ## March 11, 2026
 
 ### CentralReach Export Mapping

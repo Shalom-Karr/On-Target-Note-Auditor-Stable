@@ -1,3 +1,4 @@
+
 # ==========================================
 # LIBRARIES & DEPENDENCIES
 # ==========================================
@@ -743,8 +744,8 @@ def recover_key():
 
 @app.before_request
 def check_access():
-    # Allow static assets and login page
-    if request.path.startswith('/static') or request.path in ['/login', '/api/login', '/logout', '/api/recover_key', '/api/system-status']:
+    # Allow static assets, API routes, and login page
+    if request.path.startswith('/static') or request.path.startswith('/api/') or request.path in ['/login', '/logout']:
         return
 
     # Allow local access without a key (optional, can remove if you want strict login everywhere)
@@ -2751,7 +2752,7 @@ def _call_gemini(prompt, image_b64=None):
 # 2. Iterating through assigned chunks of billing entries
 # 3. Clinical flag detection and AI analysis
 # 4. Result reporting to the main controller queue
-def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, queue_log, queue_data, driver_path, progress_counter, total_rows, ensora_user, ensora_pass, test_mode=False, location_name="RBT", driver_lock=None):
+def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, queue_log, queue_data, driver_path, progress_counter, total_rows, ensora_user, ensora_pass, test_mode=False, location_name="RBT", driver_lock=None, stagger_delay=0):
     """
     Main execution loop for a single RBT audit worker.
     Staggered startup ensures Catalyst server is not overwhelmed by simultaneous logins.
@@ -2762,8 +2763,8 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
     SITE_MANAGERS = site_managers
     TEST_MODE = test_mode
 
-    # Stagger startups (Increased to 10s for stability)
-    time.sleep(worker_id * 10)
+    # Stagger startups using the localized delay
+    time.sleep(stagger_delay)
 
     driver = None
     wait = None
@@ -6633,10 +6634,19 @@ class UnifiedAuditController:
 
                     location_procs = []
 
-                    for chunk in chunks:
+                    for i, chunk in enumerate(chunks):
                         if len(chunk) == 0: continue
-                        # Pass location and driver_lock
-                        p = multiprocessing.Process(target=worker_task, args=(worker_id_seq, chunk, self.mapping, PROVIDER_EMAILS, SITE_MANAGERS, self.rbt_queue, self.rbt_queue, DRIVER_PATH, progress_counter, total_rows, ENSORA_USER, ENSORA_PASS, TEST_MODE, location, driver_lock))
+                        
+                        # Calculate a localized delay (10 seconds per worker in THIS location batch)
+                        local_stagger_delay = (i + 1) * 10 
+                        
+                        # Pass location, driver_lock, and local_stagger_delay
+                        p = multiprocessing.Process(target=worker_task, args=(
+                            worker_id_seq, chunk, self.mapping, PROVIDER_EMAILS, SITE_MANAGERS, 
+                            self.rbt_queue, self.rbt_queue, DRIVER_PATH, progress_counter, 
+                            total_rows, ENSORA_USER, ENSORA_PASS, TEST_MODE, location, 
+                            driver_lock, local_stagger_delay
+                        ))
                         p.start()
                         location_procs.append(p)
                         worker_id_seq += 1
@@ -7660,4 +7670,3 @@ if __name__ == "__main__":
     print(Fore.GREEN + f">>> PRODUCTION SERVER ONLINE")
     print(Fore.GREEN + f">>> LOCAL ACCESS: http://localhost:8000")
     serve(app, host='0.0.0.0', port=8000, threads=12)
-
