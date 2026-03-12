@@ -1,3 +1,4 @@
+
 # ==========================================
 # LIBRARIES & DEPENDENCIES
 # ==========================================
@@ -743,8 +744,8 @@ def recover_key():
 
 @app.before_request
 def check_access():
-    # Allow static assets and login page
-    if request.path.startswith('/static') or request.path in ['/login', '/api/login', '/logout', '/api/recover_key', '/api/system-status']:
+    # Allow static assets, API routes, and login page
+    if request.path.startswith('/static') or request.path.startswith('/api/') or request.path in ['/login', '/logout']:
         return
 
     # Allow local access without a key (optional, can remove if you want strict login everywhere)
@@ -7669,4 +7670,3 @@ if __name__ == "__main__":
     print(Fore.GREEN + f">>> PRODUCTION SERVER ONLINE")
     print(Fore.GREEN + f">>> LOCAL ACCESS: http://localhost:8000")
     serve(app, host='0.0.0.0', port=8000, threads=12)
-
