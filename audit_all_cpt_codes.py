@@ -2545,7 +2545,7 @@ The narrative should describe session context when relevant (e.g., home session,
 Missing environment detail is not a failure but should be flagged as Risk Level 2.
 
 MINIMUM DATA REQUIREMENT:
-At least three unique data items on average must exist per hour of session time. (6 Hour session = minimum 18 data items). Mutiples of data types do not count separately.
+At least 2.5 unique data items on average must exist per hour of session time. (6 Hour session = minimum 15 data items). Mutiples of data types do not count separately.
 Acceptable data includes trial counts, percentages, frequency counts, duration data, structured skill acquisition data, or manually documented data in the narrative.
 If no measurable data exists anywhere in the note, flag as Risk Level 5.
 
