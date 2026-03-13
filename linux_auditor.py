@@ -2190,15 +2190,18 @@ def send_provider_email(provider_id, provider_name, client_name, issue_type, det
         return "Email Suppressed (Test Mode)"
 
     prov_email = PROVIDER_EMAILS.get(str(provider_id))
+    is_placeholder = False
     if not prov_email:
-        msg = f"{provider_name} (ID: {provider_id})"
-        if msg not in MISSING_EMAILS: MISSING_EMAILS.append(msg)
+        msg_missing = f"{provider_name} (ID: {provider_id})"
+        if msg_missing not in MISSING_EMAILS: MISSING_EMAILS.append(msg_missing)
 
         # Notify Main Process if running in worker
         if email_queue:
-            email_queue.put({'type': 'missing_email', 'provider': msg})
+            email_queue.put({'type': 'missing_email', 'provider': msg_missing})
 
-        return "Email Not Found"
+        # Instead of returning, use a placeholder so it saves to DB
+        prov_email = f"MISSING_EMAIL_FOR_ID_{provider_id}@ontargetaba.com"
+        is_placeholder = True
 
     try:
         from email.utils import formataddr
@@ -2208,7 +2211,7 @@ def send_provider_email(provider_id, provider_name, client_name, issue_type, det
         msg['To'] = prov_email
 
         # CC Logic
-        recipients = [prov_email]
+        recipients = [prov_email] if not is_placeholder else []
         if cc_list:
             clean_ccs = [c.strip() for c in cc_list if c and "@" in c]
             if clean_ccs:
@@ -2743,11 +2746,13 @@ def analyze_ai_rbt(data, sig_base64=None):
 
     4. ADL & EDUCATIONAL FLAGGING (New Strict Rules):
        - Scan the 'CAT_Skill_Data' for target names/categories.
-       - ADL_Status:
+       - IMPORTANT: Do NOT flag RAW SKILL DATA (the 'CAT_Skill_Data' category) for ADL or educational issues. If an ADL or educational target appears in the skill data, do NOT increase the risk based on that alone.
+       - However, you MUST still flag the NOTE NARRATIVE for these issues if they are the focus of the session description.
+       - ADL_Status (Narrative only):
          * "NO" if the category is 'Imitation'.
          * "YES" if targets involve: eating, dressing, handwashing, toileting.
          * "QUESTIONABLE" if the category is 'Tolerance' or 'Other Behavior'.
-       - Educational_Status:
+       - Educational_Status (Narrative only):
          * "YES" if targets involve: math, reading, writing, handwriting, tracing, or mention 'IEP'.
          * "QUESTIONABLE" if targets involve 'tolerance', 'waiting', or if the educational nature is ambiguous.
          * "NO" otherwise.

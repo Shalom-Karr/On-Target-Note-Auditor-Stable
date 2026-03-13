@@ -2117,15 +2117,18 @@ def send_provider_email(provider_id, provider_name, client_name, issue_type, det
         return "Email Suppressed (Test Mode)"
 
     prov_email = PROVIDER_EMAILS.get(str(provider_id))
+    is_placeholder = False
     if not prov_email:
-        msg = f"{provider_name} (ID: {provider_id})"
-        if msg not in MISSING_EMAILS: MISSING_EMAILS.append(msg)
+        msg_missing = f"{provider_name} (ID: {provider_id})"
+        if msg_missing not in MISSING_EMAILS: MISSING_EMAILS.append(msg_missing)
 
         # Notify Main Process if running in worker
         if email_queue:
-            email_queue.put({'type': 'missing_email', 'provider': msg})
+            email_queue.put({'type': 'missing_email', 'provider': msg_missing})
 
-        return "Email Not Found"
+        # Instead of returning, use a placeholder so it saves to DB
+        prov_email = f"MISSING_EMAIL_FOR_ID_{provider_id}@ontargetaba.com"
+        is_placeholder = True
 
     try:
         from email.utils import formataddr
@@ -2135,14 +2138,62 @@ def send_provider_email(provider_id, provider_name, client_name, issue_type, det
         msg['To'] = prov_email
 
         # CC Logic
-        recipients = [prov_email]
+        recipients = [prov_email] if not is_placeholder else []
         if cc_list:
             clean_ccs = [c.strip() for c in cc_list if c and "@" in c]
             if clean_ccs:
                 msg['Cc'] = ", ".join(clean_ccs)
                 recipients.extend(clean_ccs)
 
-        msg['Subject'] = f"Action Required: {issue_type} - {client_name}"
+        # Format Client Name First Last
+        formatted_client_name = client_name
+        if "," in client_name:
+            parts = client_name.split(",")
+            if len(parts) >= 2:
+                formatted_client_name = f"{parts[1].strip()} {parts[0].strip()}"
+
+        # Construct the dynamic subject.
+        # Look inside the details_msg (HTML or plain text) to try and extract the exact date and time.
+        # Typical format: "... on <b>02/05/2026</b> (04:00 PM - 06:00 PM)..." or "... on 02/05/2026 (..."
+        extracted_date = ""
+        extracted_time = ""
+        
+        try:
+            # Match date
+            date_match = re.search(r'on\s+(?:<b>)?(\d{1,2}/\d{1,2}/\d{2,4})(?:</b>)?', details_msg)
+            if date_match:
+                extracted_date = date_match.group(1)
+            
+            # Match time (e.g. "04:00 PM - 06:00 PM")
+            time_match = re.search(r'\(\s*(\d{1,2}:\d{2}\s*[AP]M\s*-\s*\d{1,2}:\d{2}\s*[AP]M)\s*\)', details_msg)
+            if time_match:
+                extracted_time = time_match.group(1)
+            elif "Time:" in details_msg: # Fallback for HTML summary box
+                time_match2 = re.search(r'<b>Time:</b>\s*([^<]+)</p>', details_msg)
+                if time_match2:
+                    extracted_time = time_match2.group(1).strip()
+        except: pass
+
+        # Build dynamic subject string
+        subject_suffix = ""
+        if extracted_date:
+            subject_suffix += f" on {extracted_date}"
+        if extracted_time:
+            subject_suffix += f" ({extracted_time})"
+
+        # Fallback to general terms if parsing fails
+        if issue_type == "Missing Note":
+            subject = f"ACTION REQUIRED: Missing Session Note for {formatted_client_name}{subject_suffix}"
+        elif issue_type == "Time Mismatch":
+            subject = f"ACTION REQUIRED: Time Discrepancy for {formatted_client_name}{subject_suffix}"
+        elif "Compliance Flag" in issue_type:
+            subject = f"Compliance Notice: Audit Flag for {formatted_client_name}{subject_suffix}"
+        elif "Date Mismatch Detected" in issue_type:
+            subject = f"ACTION REQUIRED: Date Discrepancy for {formatted_client_name}{subject_suffix}"
+        else:
+            subject = f"Compliance Notice: {issue_type} for {formatted_client_name}{subject_suffix}"
+
+        msg['Subject'] = subject
 
         # Professional Body
         first_name = provider_name.split(' ')[0]
@@ -2252,12 +2303,21 @@ def send_daily_reports(report_date):
                 ccs = msg_obj.get_all('Cc', [])
 
                 recipients = []
+                has_placeholder = False
+                placeholder_id = None
+                
                 for header in tos + ccs:
                     if header:
                         # Extract addresses, splitting by comma
                         parts = header.split(',')
                         for p in parts:
                             clean = p.strip()
+                            if 'MISSING_EMAIL_FOR_ID_' in clean:
+                                has_placeholder = True
+                                try:
+                                    placeholder_id = clean.split('MISSING_EMAIL_FOR_ID_')[1].split('@')[0]
+                                except: pass
+                            
                             if '@' in clean:
                                 # Quick extract <email> if formatted as Name <email>
                                 match = re.search(r'<([^>]+)>', clean)
@@ -2265,6 +2325,20 @@ def send_daily_reports(report_date):
                                     recipients.append(match.group(1))
                                 else:
                                     recipients.append(clean)
+
+                # If placeholder found, try to look up real email now
+                if has_placeholder and placeholder_id:
+                    real_email = PROVIDER_EMAILS.get(str(placeholder_id))
+                    if real_email:
+                        print(f">>> [RETRY] Found real email for {placeholder_id}: {real_email}. Updating placeholder...")
+                        # Replace placeholder in recipient list
+                        recipients = [r for r in recipients if 'MISSING_EMAIL_FOR_ID_' not in r]
+                        recipients.append(real_email)
+                        # Replace placeholder in the raw content as well
+                        email_content = email_content.replace(f"MISSING_EMAIL_FOR_ID_{placeholder_id}@ontargetaba.com", real_email)
+                    else:
+                        # Still missing, skip this one
+                        continue
 
                 if not recipients:
                     continue
@@ -2670,11 +2744,13 @@ def analyze_ai_rbt(data, sig_base64=None):
 
     4. ADL & EDUCATIONAL FLAGGING (New Strict Rules):
        - Scan the 'CAT_Skill_Data' for target names/categories.
-       - ADL_Status:
+       - IMPORTANT: Do NOT flag RAW SKILL DATA (the 'CAT_Skill_Data' category) for ADL or educational issues. If an ADL or educational target appears in the skill data, do NOT increase the risk based on that alone.
+       - However, you MUST still flag the NOTE NARRATIVE for these issues if they are the focus of the session description.
+       - ADL_Status (Narrative only):
          * "NO" if the category is 'Imitation'.
          * "YES" if targets involve: eating, dressing, handwashing, toileting.
          * "QUESTIONABLE" if the category is 'Tolerance' or 'Other Behavior'.
-       - Educational_Status:
+       - Educational_Status (Narrative only):
          * "YES" if targets involve: math, reading, writing, handwriting, tracing, or mention 'IEP'.
          * "QUESTIONABLE" if targets involve 'tolerance', 'waiting', or if the educational nature is ambiguous.
          * "NO" otherwise.
