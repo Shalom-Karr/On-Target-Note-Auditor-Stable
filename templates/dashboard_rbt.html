@@ -82,25 +82,11 @@
         .nav-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
         
         .main-content { 
-            display: grid; 
-            grid-template-columns: 320px 1fr; 
+            display: flex; 
+            flex-direction: column;
             gap: 0; 
             overflow: hidden; 
-            transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
         }
-        .main-content.sidebar-hidden { grid-template-columns: 0px 1fr; }
-        
-        .sidebar { 
-            background: rgba(11, 15, 26, 0.6); 
-            padding: 20px; 
-            overflow-y: auto; 
-            display: flex; 
-            flex-direction: column; 
-            gap: 20px; 
-            border-right: 1px solid var(--border);
-            transition: opacity 0.3s, transform 0.3s;
-        }
-        .main-content.sidebar-hidden .sidebar { opacity: 0; transform: translateX(-100%); pointer-events: none; }
         
         /* HEADER STATS */
         .header-stats { display: flex; align-items: center; gap: 25px; margin-left: auto; margin-right: 25px; }
@@ -304,48 +290,6 @@
         </div>
 
         <div class="main-content" id="mainLayout">
-            <div class="sidebar" id="sidebar">
-                <div class="control-group">
-                    <h3>1. Setup & Input</h3>
-                    <button class="btn btn-primary" onclick="startAutoCR()" id="btnCR">⚡ Auto-Fetch CR</button>
-                    <div class="drop-zone" id="dropZone">
-                        <div style="font-size: 0.75rem; color: var(--text-muted);">Drop CSV or Click</div>
-                        <input type="file" id="csvFile" accept=".csv" onchange="handleFile(this.files[0], 'csv')">
-                    </div>
-                    <button class="btn btn-secondary" onclick="triggerReprocess()" style="margin-top:10px; font-size: 0.75rem;">📂 Re-Audit .xlsx</button>
-                    <input type="file" id="xlsxFile" accept=".xlsx" style="display:none" onchange="handleFile(this.files[0], 'xlsx')">
-                </div>
-
-                <div class="control-group">
-                    <h3>2. Execution</h3>
-                    <div style="font-size: 0.65rem; color: var(--text-muted); margin-bottom: 8px;">Target Locations (Optional):</div>
-                    <select id="runLocationFilter" multiple size="4" style="width:100%; background:var(--bg-dark); border:1px solid var(--border); color:white; padding:8px; border-radius:6px; margin-bottom:10px; outline:none; font-size:0.75rem;">
-                        <option value="CLE-MH">CLE-MH</option>
-                        <option value="CLE-COM">CLE-COM</option>
-                        <option value="COL- SAP">COL- SAP</option>
-                        <option value="COL-C">COL-C</option>
-                        <option value="COL-W">COL-W</option>
-                        <option value="COL- AEL">COL- AEL</option>
-                        <option value="UT- M">UT- M</option>
-                        <option value="COL- ASAI">COL- ASAI</option>
-                    </select>
-                    <div style="font-size: 0.6rem; color: var(--text-muted); margin-bottom: 10px;">Hold CTRL/CMD to select multiple. Leave empty to run all.</div>
-                    
-                    <button class="btn btn-primary" onclick="startCatalyst()" id="btnCat" disabled>🚀 Start Audit</button>
-                    <button class="btn btn-danger" onclick="togglePause()" id="btnPause" disabled>⏸️ Pause</button>
-                    
-                    <!-- Emergency Reporting Moved to Header -->
-                </div>
-
-                <div class="control-group">
-                    <h3>3. Automation Scheduler</h3>
-                    <div style="font-size: 0.65rem; color: var(--text-muted); margin-bottom: 8px;">Run Auto-Fetch CR at:</div>
-                    <input type="time" id="scheduleTime" style="width:100%; background:var(--bg-dark); border:1px solid var(--border); color:white; padding:8px; border-radius:6px; margin-bottom:10px; outline:none;">
-                    <button class="btn btn-secondary" id="btnSchedule" onclick="toggleSchedule()" style="font-size:0.75rem;">⏰ Schedule Task</button>
-                    <div id="scheduleStatus" style="font-size:0.65rem; color:var(--warning); text-align:center; margin-top:8px; display:none;">Waiting...</div>
-                </div>
-            </div>
-
             <div class="results-area">
                 <div id="botTicker" class="bot-ticker d-none">
                     <div class="bot-dot"></div>
@@ -394,10 +338,14 @@
             </div>
         </div>
 
-        <div class="terminal-wrapper">
-            <div class="terminal-header" onclick="toggleTerminal()">
-                <span>System Logs</span>
-                <span id="termToggle">[-]</span>
+        <div class="terminal-wrapper" id="terminalWrapper" style="height: 200px;">
+            <div class="resizer" id="termResizer" style="height: 6px; background: var(--border); cursor: ns-resize; border-top: 1px solid rgba(255,255,255,0.1);"></div>
+            <div class="terminal-header">
+                <span onclick="toggleTerminal()" style="flex:1;">System Logs</span>
+                <div>
+                    <span id="termToggle" onclick="toggleTerminal()" style="cursor: pointer; margin-right: 15px;">[-]</span>
+                    <span onclick="hideTerminal()" style="cursor: pointer; color: var(--danger);">[X]</span>
+                </div>
             </div>
             <div id="terminal"><div>> Ready for sequence.</div></div>
         </div>
@@ -1025,6 +973,39 @@
         function closeModal() { modal.style.display = "none"; }
         window.onclick = (e) => { if (e.target == modal) closeModal(); }
         function toggleTerminal() { const t = document.getElementById('terminal'); t.style.display = t.style.display==='none'?'block':'none'; }
+        function hideTerminal() { document.getElementById('terminalWrapper').style.display = 'none'; }
+        
+        // Terminal Resizer Logic
+        const resizer = document.getElementById('termResizer');
+        const wrapper = document.getElementById('terminalWrapper');
+        let isResizing = false;
+        
+        if (resizer && wrapper) {
+            resizer.addEventListener('mousedown', (e) => {
+                isResizing = true;
+                document.body.style.cursor = 'ns-resize';
+                document.addEventListener('mousemove', handleMouseMove);
+                document.addEventListener('mouseup', handleMouseUp);
+            });
+        }
+        
+        function handleMouseMove(e) {
+            if (!isResizing) return;
+            const newHeight = window.innerHeight - e.clientY;
+            if (newHeight > 50 && newHeight < window.innerHeight - 100) {
+                wrapper.style.height = `${newHeight}px`;
+            }
+        }
+        
+        function handleMouseUp() {
+            if (isResizing) {
+                isResizing = false;
+                document.body.style.cursor = 'default';
+                document.removeEventListener('mousemove', handleMouseMove);
+                document.removeEventListener('mouseup', handleMouseUp);
+            }
+        }
+
                 function getLocations() {
                     let selectedLocs = [];
                     try {
