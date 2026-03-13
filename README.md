@@ -57,7 +57,10 @@ Once the script is running, it will automatically launch a secure Cloudflare tun
 **https://audit.ontargetnotes.com/?key=vtPWra43JcEEq49Mop3FGQEo75thHR**
 
 ### 5. Features
-- **Daily Automated Audits:** The bot is configured to automatically trigger a full system audit every day at **10:30 PM (22:30)**.
+- **Daily Automated Audits (Logical Date Scheduling):** The bot automatically triggers a full system audit every day at **10:30 PM (22:30 EST)**. It uses "logical business days" where the day resets exactly at 10:30 PM. 
+  - If you start the bot at 2:00 AM on March 14th, it knows it missed the 10:30 PM run from March 13th and will instantly run the "March 13th" audit.
+  - If you start it at 11:00 PM on March 14th, it knows the March 14th audit should have run, and triggers that one.
+  - The terminal window dynamically renames itself to the active logical date (e.g., `Audit Bot Server [2026-03-13]`), and safely self-restarts at the end of the night to keep memory fresh.
 - **Auto-Retry Emails:** At the end of every audit, the bot verifies that all emails were sent successfully. If Google rate-limits the connection, it automatically enters an exponential backoff sequence (0m, 5m, 30m, 1h, 2h) until the backlog is cleared.
 - **Manual Retry:** You can manually force a retry of today's failed emails by running `python retry_emails_today.py`.
 - **Crash Recovery:** Features automatic context-switch recovery, Chrome sandbox protection, and strict SQLite timeouts to prevent deadlock under heavy concurrency (up to 100 simultaneous workers).

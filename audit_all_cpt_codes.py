@@ -1409,7 +1409,9 @@ def stream_scheduling():
         if controller:
             def safe_dump(obj):
                 return json.dumps(obj, default=lambda x: None if isinstance(x, float) and np.isnan(x) else str(x))
-            for h in controller.scheduling_history: yield f"data: {safe_dump(h)}\n\n"
+            
+            recent_history = controller.scheduling_history[-1000:]
+            for h in recent_history: yield f"data: {safe_dump(h)}\n\n"
             current_idx = len(controller.scheduling_history)
             while True:
                 hist_len = len(controller.scheduling_history)
@@ -1651,7 +1653,9 @@ def stream_bcba():
         if controller:
             def safe_dump(obj):
                 return json.dumps(obj, default=lambda x: None if isinstance(x, float) and np.isnan(x) else str(x))
-            for h in controller.bcba_history: yield f"data: {safe_dump(h)}\n\n"
+            
+            recent_history = controller.bcba_history[-1000:]
+            for h in recent_history: yield f"data: {safe_dump(h)}\n\n"
             current_idx = len(controller.bcba_history)
             while True:
                 hist_len = len(controller.bcba_history)
@@ -1671,7 +1675,9 @@ def stream_rbt():
         if controller:
             def safe_dump(obj):
                 return json.dumps(obj, default=lambda x: None if isinstance(x, float) and np.isnan(x) else str(x))
-            for h in controller.rbt_history: yield f"data: {safe_dump(h)}\n\n"
+            
+            recent_history = controller.rbt_history[-1000:]
+            for h in recent_history: yield f"data: {safe_dump(h)}\n\n"
             current_idx = len(controller.rbt_history)
             while True:
                 hist_len = len(controller.rbt_history)
