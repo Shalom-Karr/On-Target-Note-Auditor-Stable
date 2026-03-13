@@ -5029,7 +5029,7 @@ class UnifiedAuditController:
         else: # Sun, Mon, Tue
             start_date_dt = recent_sunday - timedelta(days=21) # 3 Sundays ago
 
-        if getattr(self, 'is_early_run', False):
+        if getattr(self, 'is_early_run', False) or (now.hour > 18 or (now.hour == 18 and now.minute >= 30)):
             end_date_dt = now
         else:
             end_date_dt = now - timedelta(days=1)
@@ -5298,7 +5298,7 @@ class UnifiedAuditController:
             else: # Sun, Mon, Tue
                 start_date_dt = recent_sunday - timedelta(days=21) # 3 Sundays ago
 
-            if getattr(self, 'is_early_run', False):
+            if getattr(self, 'is_early_run', False) or (now.hour > 18 or (now.hour == 18 and now.minute >= 30)):
                 end_date_dt = now
             else:
                 end_date_dt = now - timedelta(days=1)
@@ -5898,7 +5898,7 @@ class UnifiedAuditController:
             else: # Sun, Mon, Tue
                 start_d = (recent_sunday - timedelta(days=21)).strftime('%Y-%m-%d') # 3 Sundays ago
 
-            if getattr(self, 'is_early_run', False):
+            if getattr(self, 'is_early_run', False) or (now.hour > 18 or (now.hour == 18 and now.minute >= 30)):
                 end_d = now.strftime('%Y-%m-%d')
             else:
                 end_d = (now - timedelta(days=1)).strftime('%Y-%m-%d')
@@ -7233,7 +7233,7 @@ class UnifiedAuditController:
         else: # Sun, Mon, Tue
             start_date_dt = recent_sunday - timedelta(days=21) # 3 Sundays ago
 
-        if getattr(self, 'is_early_run', False):
+        if getattr(self, 'is_early_run', False) or (now.hour > 18 or (now.hour == 18 and now.minute >= 30)):
             end_date_dt = now
         else:
             end_date_dt = now - timedelta(days=1)
