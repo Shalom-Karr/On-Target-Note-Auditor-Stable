@@ -186,8 +186,7 @@ except ImportError:
     GOOGLE_LIBS_AVAILABLE = False
 
 SERVICE_ACCOUNT_FILE = os.path.join(SCRIPT_DIR, 'service_account.json')
-env_config = {}
-DRIVE_FOLDER_ID = env_config.get("DRIVE_FOLDER_ID", "")
+DRIVE_FOLDER_ID = get_env_var("DRIVE_FOLDER_ID", "")
 
 # GLOBALS
 VALID_KEYS = []
@@ -421,7 +420,11 @@ def load_system_data():
             PROVIDER_EMAILS = pd.Series(edf.Email.values, index=edf.ProviderId).to_dict()
         except: pass
 
-    env_emails = env_config.get("PROVIDER_EMAILS", {})
+    try:
+        env_emails_raw = get_env_var("PROVIDER_EMAILS", "{}")
+        env_emails = json.loads(env_emails_raw) if env_emails_raw else {}
+    except:
+        env_emails = {}
     if isinstance(env_emails, dict):
         PROVIDER_EMAILS.update(env_emails)
 
