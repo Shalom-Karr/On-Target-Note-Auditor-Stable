@@ -7906,7 +7906,12 @@ def smart_scheduler():
     print(Fore.CYAN + f">>> [SCHEDULER] Active. Waiting for schedule.")
 
     while True:
-        now = datetime.now()
+        try:
+            from zoneinfo import ZoneInfo
+            now = datetime.now(ZoneInfo('America/New_York'))
+        except ImportError:
+            now = datetime.now()
+        
         current_m = now.hour * 60 + now.minute
         target_time_minutes = 22 * 60 + 30
 
