@@ -156,7 +156,7 @@ ENABLE_NOTIFICATIONS = True      # Controls real-time Google Chat Cards
 ENABLE_PROVIDER_EMAILS = True   # Controls individual emails to Providers (High Risk/Missing)
 ENABLE_REPORT_SEND = True        # Controls sending the final Excel reports via Email
 
-SMTP_SERVER = env_config.get("SMTP_SERVER", "smtp.gmail.com")
+SMTP_SERVER = env_config.get("SMTP_SERVER", "smtp-relay.gmail.com")
 SMTP_PORT = env_config.get("SMTP_PORT", 587)
 EMAIL_AUTH_USER = env_config.get("EMAIL_AUTH_USER", "")
 EMAIL_SENDER = env_config.get("EMAIL_SENDER", "")
@@ -1990,7 +1990,8 @@ def send_provider_email(provider_id, provider_name, client_name, issue_type, det
         from email.utils import formataddr
         msg = MIMEMultipart('related')
         # Use alias and custom display name
-        msg['From'] = formataddr(("Note Compliance", "compliance@ontargetaba.com"))
+        msg['From'] = formataddr(("Joshua Gross", "joshua@ontargetaba.com"))
+        msg.add_header('reply-to', "compliance@ontargetaba.com")
         msg['To'] = prov_email
 
         # CC Logic
