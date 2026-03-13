@@ -5783,13 +5783,20 @@ class UnifiedAuditController:
             time.sleep(2)
 
             print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
-            # Launch new window explicitly, the /c ensures the new cmd instance closes if the script stops
-            # We use 'start' to open a new command prompt window independent of the current one
-            cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
-            subprocess.Popen(cmd, shell=True)
-
-            # Aggressive exit ensures the current terminal process dies
-            os._exit(0)
+            if os.name == 'nt':
+                import ctypes
+                import subprocess
+                
+                cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
+                subprocess.Popen(cmd, shell=True)
+                
+                # Wait a moment for it to spawn, then kill this process and window
+                time.sleep(2)
+                pid = os.getpid()
+                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
+                os._exit(0)
+            else:
+                os.execl(sys.executable, sys.executable, *sys.argv)
 
         self.last_run_date = today_str
         self._save_session()
@@ -7191,13 +7198,20 @@ class UnifiedAuditController:
             time.sleep(2)
 
             print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
-            # Launch new window explicitly, the /c ensures the new cmd instance closes if the script stops
-            # We use 'start' to open a new command prompt window independent of the current one
-            cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
-            subprocess.Popen(cmd, shell=True)
-
-            # Aggressive exit ensures the current terminal process dies
-            os._exit(0)
+            if os.name == 'nt':
+                import ctypes
+                import subprocess
+                
+                cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
+                subprocess.Popen(cmd, shell=True)
+                
+                # Wait a moment for it to spawn, then kill this process and window
+                time.sleep(2)
+                pid = os.getpid()
+                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
+                os._exit(0)
+            else:
+                os.execl(sys.executable, sys.executable, *sys.argv)
 
         self.last_run_date = today_str
         self._save_session()
@@ -7234,13 +7248,20 @@ class UnifiedAuditController:
             time.sleep(2)
 
             print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
-            # Launch new window explicitly, the /c ensures the new cmd instance closes if the script stops
-            # We use 'start' to open a new command prompt window independent of the current one
-            cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
-            subprocess.Popen(cmd, shell=True)
-
-            # Aggressive exit ensures the current terminal process dies
-            os._exit(0)
+            if os.name == 'nt':
+                import ctypes
+                import subprocess
+                
+                cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
+                subprocess.Popen(cmd, shell=True)
+                
+                # Wait a moment for it to spawn, then kill this process and window
+                time.sleep(2)
+                pid = os.getpid()
+                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
+                os._exit(0)
+            else:
+                os.execl(sys.executable, sys.executable, *sys.argv)
 
         self.last_run_date = today_str
         self._save_session()
@@ -7285,13 +7306,20 @@ class UnifiedAuditController:
             time.sleep(2)
 
             print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
-            # Launch new window explicitly, the /c ensures the new cmd instance closes if the script stops
-            # We use 'start' to open a new command prompt window independent of the current one
-            cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
-            subprocess.Popen(cmd, shell=True)
-
-            # Aggressive exit ensures the current terminal process dies
-            os._exit(0)
+            if os.name == 'nt':
+                import ctypes
+                import subprocess
+                
+                cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
+                subprocess.Popen(cmd, shell=True)
+                
+                # Wait a moment for it to spawn, then kill this process and window
+                time.sleep(2)
+                pid = os.getpid()
+                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
+                os._exit(0)
+            else:
+                os.execl(sys.executable, sys.executable, *sys.argv)
 
         self.last_run_date = today_str
         self._save_session()
@@ -7720,9 +7748,33 @@ def smart_scheduler():
             # --- AUTO-RESTART LOGIC ---
             print(Fore.MAGENTA + f">>> [SCHEDULER] Audit for {logical_date} completed. Restarting application for fresh session...")
             time.sleep(5)
-            # We use os._exit(0) to kill the current process immediately. 
-            # The audit_watchdog.py will detect the server is down and spawn a new one!
-            os._exit(0)
+            
+            if os.name == 'nt':
+                import ctypes
+                import subprocess
+                
+                # Calculate the NEXT logical date for the new window title
+                target_dt_next = now.replace(hour=22, minute=30, second=0, microsecond=0)
+                if current_m >= target_time_minutes:
+                    target_dt_next += timedelta(days=1)
+                
+                next_logical_date = target_dt_next.strftime("%Y-%m-%d")
+                new_title = f"Audit Bot Server [{next_logical_date}]"
+                
+                # Launch new window
+                cmd = f'start "{new_title}" cmd /c python "{sys.argv[0]}"'
+                subprocess.Popen(cmd, shell=True)
+                
+                # Wait a moment for it to spawn, then kill this process and window
+                time.sleep(2)
+                
+                # This explicitly kills the current console window host
+                pid = os.getpid()
+                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
+                os._exit(0)
+            else:
+                # Linux rollover
+                os.execl(sys.executable, sys.executable, *sys.argv)
 
         else:
             # Audit has already run for this logical date. Calculate sleep until next target.
