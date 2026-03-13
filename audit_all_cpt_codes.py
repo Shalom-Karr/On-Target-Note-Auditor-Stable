@@ -7751,7 +7751,8 @@ def start_tunnel_and_notify():
                 print(Fore.MAGENTA + ">>> STARTING PERMANENT CLOUDFLARE TUNNEL...")
 
                 # Point to the local config.yml we created
-                cmd = r".\cloudflared.exe tunnel --config .\config.yml run audit-bot"
+                cf_bin = "cloudflared" if os.name != 'nt' else r".\cloudflared.exe"
+                cmd = f"{cf_bin} tunnel --config .\config.yml run audit-bot"
 
                 process = subprocess.Popen(
                     cmd,
