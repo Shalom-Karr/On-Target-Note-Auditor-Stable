@@ -4873,7 +4873,7 @@ class UnifiedAuditController:
 
                 send_report_email(
                     bcba_recipients,
-                    f"BCBA Audit Report - {datetime.now().strftime('%Y-%m-%d')}",
+                    f"BCBA Audit Report - {getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))}",
                     "The automated BCBA billing audit has completed. Please find the report linked below via Google Drive.",
                     drive_link=drive_link
                 )
@@ -5639,7 +5639,7 @@ class UnifiedAuditController:
 
     def _generate_and_send_logs(self):
         try:
-            log_date = datetime.now().strftime("%Y-%m-%d")
+            log_date = getattr(self, 'audit_date', datetime.now().strftime("%Y-%m-%d"))
 
             # CONSOLIDATED LOGS
             full_log_path = os.path.join(LOGS_DIR, f"FULL_AUDIT_LOG_{log_date}.txt")
@@ -5758,7 +5758,7 @@ class UnifiedAuditController:
             return
 
         # Day rollover check
-        today_str = datetime.now().strftime('%Y-%m-%d')
+        today_str = getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))
         if self.last_run_date and self.last_run_date != today_str:
             self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Restarting script for clean session...", "warning")
             self.last_run_date = today_str
@@ -5778,7 +5778,7 @@ class UnifiedAuditController:
             print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
             # Launch new window explicitly, the /c ensures the new cmd instance closes if the script stops
             # We use 'start' to open a new command prompt window independent of the current one
-            cmd = f'start "Audit Bot Server" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
+            cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
             subprocess.Popen(cmd, shell=True)
 
             # Aggressive exit ensures the current terminal process dies
@@ -7032,7 +7032,7 @@ class UnifiedAuditController:
 
                         send_report_email(
                             recipients,
-                            f"Audit Report: {location} - {datetime.now().strftime('%Y-%m-%d')}",
+                            f"Audit Report: {location} - {getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))}",
                             f"The automated audit for {location} has completed. Please find the report linked below.",
                             drive_link=drive_link
                         )
@@ -7166,7 +7166,7 @@ class UnifiedAuditController:
         """
         if target_locations is None: target_locations = []
         # Day rollover check
-        today_str = datetime.now().strftime('%Y-%m-%d')
+        today_str = getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))
         if self.last_run_date and self.last_run_date != today_str:
             self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Restarting script for clean session...", "warning")
             self.last_run_date = today_str
@@ -7186,7 +7186,7 @@ class UnifiedAuditController:
             print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
             # Launch new window explicitly, the /c ensures the new cmd instance closes if the script stops
             # We use 'start' to open a new command prompt window independent of the current one
-            cmd = f'start "Audit Bot Server" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
+            cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
             subprocess.Popen(cmd, shell=True)
 
             # Aggressive exit ensures the current terminal process dies
@@ -7209,7 +7209,7 @@ class UnifiedAuditController:
     def start_rbt_only(self, target_locations=None):
         if target_locations is None: target_locations = []
         # Day rollover check
-        today_str = datetime.now().strftime('%Y-%m-%d')
+        today_str = getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))
         if self.last_run_date and self.last_run_date != today_str:
             self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Restarting script for clean session...", "warning")
             self.last_run_date = today_str
@@ -7229,7 +7229,7 @@ class UnifiedAuditController:
             print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
             # Launch new window explicitly, the /c ensures the new cmd instance closes if the script stops
             # We use 'start' to open a new command prompt window independent of the current one
-            cmd = f'start "Audit Bot Server" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
+            cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
             subprocess.Popen(cmd, shell=True)
 
             # Aggressive exit ensures the current terminal process dies
@@ -7260,7 +7260,7 @@ class UnifiedAuditController:
     def start_scheduling_audit(self, target_locations=None, csv_path=None):
         if target_locations is None: target_locations = []
         # Day rollover check
-        today_str = datetime.now().strftime('%Y-%m-%d')
+        today_str = getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))
         if self.last_run_date and self.last_run_date != today_str:
             self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Restarting script for clean session...", "warning")
             self.last_run_date = today_str
@@ -7280,7 +7280,7 @@ class UnifiedAuditController:
             print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
             # Launch new window explicitly, the /c ensures the new cmd instance closes if the script stops
             # We use 'start' to open a new command prompt window independent of the current one
-            cmd = f'start "Audit Bot Server" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
+            cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
             subprocess.Popen(cmd, shell=True)
 
             # Aggressive exit ensures the current terminal process dies
@@ -7422,7 +7422,7 @@ class UnifiedAuditController:
                 if recipients:
                     send_report_email(
                         recipients,
-                        f"Scheduling Audit Report: {site} - {datetime.now().strftime('%Y-%m-%d')}",
+                        f"Scheduling Audit Report: {site} - {getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))}",
                         f"The automated scheduling audit (unconverted sessions) for {site} has completed. Please find the report attached or linked below.",
                         attachment_path=fn,
                         drive_link=drive_link
@@ -7666,81 +7666,73 @@ def smart_scheduler():
 
     print(Fore.CYAN + f">>> [SCHEDULER] Active. Waiting for schedule.")
 
-    # STARTUP CHECK
-    now = datetime.now()
-    today_str = now.strftime("%Y-%m-%d")
-    current_m = now.hour * 60 + now.minute
-
-    # Simple missed run logic for 22:30 daily
-    # 22:30 is 1350 minutes into the day.
-    target_time_minutes = 22 * 60 + 30
-    if current_m >= target_time_minutes:
-        expected_date = today_str
-    else:
-        expected_date = (now - timedelta(days=1)).strftime("%Y-%m-%d")
-
-    last_success_date = None
-    if os.path.exists(last_run_file):
-        try:
-            with open(last_run_file, 'r') as f:
-                data = json.load(f)
-                last_success_date = data.get('last_success_date')
-                print(Fore.CYAN + f">>> [SCHEDULER] Loaded last run: {last_success_date} at {data.get('last_run_time', 'Unknown')}")
-        except:
-            pass
-
-    # For 22:30 runs, the run_key uses the expected_date and target_time
-    expected_run_key = f"{expected_date}_22:30"
-
-    if last_success_date != expected_run_key:
-        print(Fore.GREEN + f">>> [SCHEDULER] Missed run for {expected_run_key} detected on startup. Triggering IMMEDIATE audit...")
-        controller.is_early_run = True
-        threading.Thread(target=controller.start_full_concurrent_audit, kwargs={'is_scheduled': True}).start()
-        # Sleep to allow the audit to start and lock before entering loop
-        time.sleep(10)
-
     while True:
         now = datetime.now()
-        today_str = now.strftime("%Y-%m-%d")
-        current_t = now.strftime("%H:%M")
+        current_m = now.hour * 60 + now.minute
+        target_time_minutes = 22 * 60 + 30
 
-        # Target is 22:30 every day
-        target_time = "22:30"
+        # Define Logical Audit Date
+        # If it is 22:30 or later, the audit belongs to "today".
+        # If it is before 22:30, the audit belongs to "yesterday" (because yesterday's 22:30 triggered it).
+        if current_m >= target_time_minutes:
+            logical_date = now.strftime("%Y-%m-%d")
+            # Calculate time until tomorrow's 22:30
+            target_dt = now.replace(hour=22, minute=30, second=0, microsecond=0) + timedelta(days=1)
+        else:
+            logical_date = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+            # Calculate time until today's 22:30
+            target_dt = now.replace(hour=22, minute=30, second=0, microsecond=0)
 
-        if current_t == target_time:
-            if os.path.exists(last_run_file):
-                try:
-                    with open(last_run_file, 'r') as f:
-                        data = json.load(f)
-                        last_success_date = data.get('last_success_date')
-                except:
-                    pass
+        controller.audit_date = logical_date # Pass to controller for saving files
 
-            # If we run at 22:30, it's technically still the same day.
-            # We use a unique string combining date+time to ensure it runs
-            run_key = f"{today_str}_{target_time}"
+        last_success_date = None
+        if os.path.exists(last_run_file):
+            try:
+                with open(last_run_file, 'r') as f:
+                    data = json.load(f)
+                    last_success_date = data.get('last_success_date')
+            except: pass
 
-            if last_success_date != run_key:
-                print(Fore.GREEN + f">>> [SCHEDULER] Triggering Automated Audit at {target_time}...")
+        if last_success_date != logical_date:
+            print(Fore.GREEN + f">>> [SCHEDULER] Missed or pending run for {logical_date} detected. Triggering IMMEDIATE audit...")
+            
+            # Start the run
+            threading.Thread(target=controller.start_full_concurrent_audit, kwargs={'is_scheduled': True}).start()
+            
+            # Wait for it to complete by checking is_auditing
+            time.sleep(15) # Give it time to lock
+            while controller.is_auditing:
+                time.sleep(30)
+            
+            # Save success state
+            try:
+                with open(last_run_file, 'w') as f:
+                    json.dump({'last_success_date': logical_date, 'last_run_time': datetime.now().strftime("%H:%M:%S")}, f)
+            except: pass
+            
+            # --- AUTO-RESTART LOGIC ---
+            print(Fore.MAGENTA + f">>> [SCHEDULER] Audit for {logical_date} completed. Restarting application for fresh session...")
+            time.sleep(5)
+            # We use os._exit(0) to kill the current process immediately. 
+            # The audit_watchdog.py will detect the server is down and spawn a new one!
+            os._exit(0)
 
-                # Flag to ensure the date range ends 'today' instead of 'yesterday'
-                is_early_run = target_time == "22:30"
-
-                # We need to update start_full_concurrent_audit to accept the is_early_run flag,
-                # but since we can't easily pass it cleanly through all phases here, we'll
-                # use an environment variable or class property.
-                controller.is_early_run = is_early_run
-
-                threading.Thread(target=controller.start_full_concurrent_audit, kwargs={'is_scheduled': True}).start()
-
-                # Save the run key immediately to prevent double firing during the minute
-                try:
-                    with open(last_run_file, 'w') as f:
-                        json.dump({'last_success_date': run_key, 'last_run_time': now.strftime("%H:%M:%S")}, f)
-                except: pass
-
-                time.sleep(70)
-        time.sleep(30)
+        else:
+            # Audit has already run for this logical date. Calculate sleep until next target.
+            sleep_seconds = (target_dt - now).total_seconds()
+            hours_left = int(sleep_seconds // 3600)
+            mins_left = int((sleep_seconds % 3600) // 60)
+            print(Fore.CYAN + f">>> [SCHEDULER] Audit for {logical_date} already completed. Sleeping for {hours_left}h {mins_left}m until {target_dt.strftime('%m/%d %I:%M %p')}.")
+            
+            # Sleep in chunks to allow graceful interruption
+            chunk_size = 600 # 10 minutes
+            while sleep_seconds > 0:
+                time.sleep(min(chunk_size, sleep_seconds))
+                sleep_seconds -= chunk_size
+                if sleep_seconds > 0:
+                    hl = int(sleep_seconds // 3600)
+                    ml = int((sleep_seconds % 3600) // 60)
+                    print(Fore.CYAN + f">>> [SCHEDULER] Time until next audit: {hl}h {ml}m...")
 def start_tunnel_and_notify():
     """
     Launches the Permanent Cloudflare Tunnel (audit-bot) and notifies Chat.

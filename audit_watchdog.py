@@ -112,18 +112,31 @@ def get_bot_status():
         return None
     return None
 
+def get_logical_date():
+    now = datetime.now()
+    current_m = now.hour * 60 + now.minute
+    target_time_minutes = 22 * 60 + 30
+    if current_m >= target_time_minutes:
+        from datetime import timedelta
+        return now.strftime("%Y-%m-%d")
+    else:
+        from datetime import timedelta
+        return (now - timedelta(days=1)).strftime("%Y-%m-%d")
+
 def start_main_bot(auto_run=False):
-    """Launches the main script in a separate command window."""
-    cmd = f'start "Audit Bot Server" cmd /k python "{MAIN_SCRIPT}"'
+    """Launches the main script in a separate command window with a dynamic title."""
+    logical_date = get_logical_date()
+    window_title = f"Audit Bot Server [{logical_date}]"
+    cmd = f'start "{window_title}" cmd /k python "{MAIN_SCRIPT}"'
     if auto_run:
         cmd += " --auto"
-    
+
     log(f"EXECUTION: Launching bot -> {cmd}", "magenta", "EXEC")
     try:
         subprocess.Popen(cmd, shell=True)
         return True
     except Exception as e:
-        log(f"Failed to launch process: {e}", "red", "ERROR")
+        log(f"Failed to start bot: {e}", "red", "ERROR")
         return False
 
 def kill_duplicate_watchdogs():
