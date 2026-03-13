@@ -6153,8 +6153,6 @@ class UnifiedAuditController:
                 
                 # Wait a moment for it to spawn, then kill this process and window
                 time.sleep(2)
-                pid = os.getpid()
-                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
                 os._exit(0)
             else:
                 os.execl(sys.executable, sys.executable, *sys.argv)
@@ -7572,8 +7570,6 @@ class UnifiedAuditController:
                 
                 # Wait a moment for it to spawn, then kill this process and window
                 time.sleep(2)
-                pid = os.getpid()
-                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
                 os._exit(0)
             else:
                 os.execl(sys.executable, sys.executable, *sys.argv)
@@ -7626,8 +7622,6 @@ class UnifiedAuditController:
                 
                 # Wait a moment for it to spawn, then kill this process and window
                 time.sleep(2)
-                pid = os.getpid()
-                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
                 os._exit(0)
             else:
                 os.execl(sys.executable, sys.executable, *sys.argv)
@@ -7688,8 +7682,6 @@ class UnifiedAuditController:
                 
                 # Wait a moment for it to spawn, then kill this process and window
                 time.sleep(2)
-                pid = os.getpid()
-                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
                 os._exit(0)
             else:
                 os.execl(sys.executable, sys.executable, *sys.argv)
@@ -8147,8 +8139,6 @@ def smart_scheduler():
                 time.sleep(2)
                 
                 # This explicitly kills the current console window host
-                pid = os.getpid()
-                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
                 os._exit(0)
             else:
                 # Linux rollover
