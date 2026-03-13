@@ -8108,6 +8108,17 @@ def start_tunnel_and_notify():
         elif not os.path.exists(creds_file):
             print(Fore.RED + ">>> WARNING: No tunnel credentials found. Set CLOUDFLARED_CREDENTIALS env var.")
 
+        # Write origin certificate from env var if available
+        cert_pem = os.environ.get("CLOUDFLARED_CERT", "")
+        cert_file = os.path.join(creds_dir, "cert.pem")
+        if cert_pem:
+            os.makedirs(creds_dir, exist_ok=True)
+            with open(cert_file, "w") as f:
+                f.write(cert_pem)
+            print(Fore.GREEN + ">>> Origin certificate written from CLOUDFLARED_CERT env var.")
+        elif not os.path.exists(cert_file):
+            print(Fore.RED + ">>> WARNING: No origin certificate found. Set CLOUDFLARED_CERT env var.")
+
         while True:
             try:
                 print(Fore.MAGENTA + ">>> STARTING PERMANENT CLOUDFLARE TUNNEL...")
