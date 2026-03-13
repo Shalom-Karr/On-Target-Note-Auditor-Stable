@@ -295,7 +295,7 @@ def background_email_sender():
 
 
 def configure_capsolver_extension(driver):
-    """Navigates to the extension page to inject the API key directly into localStorage."""
+    """Navigates to the extension page to inject the API key and full config into localStorage."""
     if not CAPSOLVER_KEY: return
     try:
         driver.get("chrome://extensions")
@@ -308,14 +308,56 @@ def configure_capsolver_extension(driver):
         if ext_id:
             driver.get(f"chrome-extension://{ext_id}/index.html")
             time.sleep(1)
+            
+            # Construct the exact JSON provided by the user, but using our dynamic key
+            config_data = {
+                "apiKey": CAPSOLVER_KEY,
+                "appId": "",
+                "awsDelayTime": 0,
+                "awsRepeatTimes": 10,
+                "blackUrlList": [""],
+                "enabledForAwsCaptcha": True,
+                "enabledForBlacklistControl": False,
+                "enabledForCloudflare": True,
+                "enabledForImageToText": True,
+                "enabledForRecaptcha": True,
+                "enabledForRecaptchaV3": True,
+                "funCaptchaRepeatTimes": 10,
+                "hCaptchaDelayTime": 0,
+                "hCaptchaMode": "click",
+                "hCaptchaRepeatTimes": 10,
+                "hostOrIp": "",
+                "manualSolving": False,
+                "onDetectedCallback": "onDetectedCallback",
+                "port": 0,
+                "proxyLogin": "",
+                "proxyPassword": "",
+                "proxyType": "http",
+                "reCaptcha3RepeatTimes": 10,
+                "reCaptcha3TaskType": "ReCaptchaV3TaskProxyLess",
+                "reCaptchaDelayTime": 0,
+                "reCaptchaMode": "click",
+                "reCaptchaRepeatTimes": 10,
+                "showSolveButton": True,
+                "solvedCallback": "captchaSolvedCallback",
+                "solvedFailedCallback": "captchaSolvedFailedCallback",
+                "textCaptchaDelayTime": 0,
+                "textCaptchaModule": "common",
+                "textCaptchaRepeatTimes": 10,
+                "textCaptchaResultAttribute": "capsolver-image-to-text-result",
+                "textCaptchaSourceAttribute": "capsolver-image-to-text-source",
+                "useCapsolver": True,
+                "useProxy": False
+            }
+            
+            config_json = json.dumps(config_data)
+
             driver.execute_script(f"""
                 window.localStorage.setItem('apiKey', '{CAPSOLVER_KEY}');
-                window.localStorage.setItem('enabledForHCaptcha', 'true');
-                window.localStorage.setItem('enabledForRecaptchaV2', 'true');
-                window.localStorage.setItem('enabledForRecaptchaV3', 'true');
                 window.localStorage.setItem('useCapsolver', 'true');
+                window.localStorage.setItem('defaultConfig', '{config_json}');
             """)
-            print(Fore.GREEN + ">>> [CAPSOLVER] Successfully injected API Key into extension localStorage.")
+            print(Fore.GREEN + ">>> [CAPSOLVER] Successfully injected full defaultConfig into extension localStorage.")
     except Exception as e:
         print(Fore.RED + f">>> [CAPSOLVER ERROR] Failed to inject extension config: {e}")
 
