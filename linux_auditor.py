@@ -325,6 +325,34 @@ def parse_time_robust(t_str):
         except: pass
         return None
 
+def configure_capsolver_extension(driver):
+    """Navigates to the extension page to inject the API key directly into localStorage."""
+    if not CAPSOLVER_KEY: return
+    try:
+        # Navigate to Chrome extensions to extract the dynamically assigned ID
+        driver.get("chrome://extensions")
+        time.sleep(1)
+        ext_id = driver.execute_script(
+            "return document.querySelector('extensions-manager').shadowRoot"
+            ".querySelector('extensions-item-list').shadowRoot"
+            ".querySelector('extensions-item').id"
+        )
+        if ext_id:
+            # Navigate to the extension's local context to access its localStorage
+            driver.get(f"chrome-extension://{ext_id}/index.html")
+            time.sleep(1)
+            # Inject the key and enable solving features
+            driver.execute_script(f"""
+                window.localStorage.setItem('apiKey', '{CAPSOLVER_KEY}');
+                window.localStorage.setItem('enabledForHCaptcha', 'true');
+                window.localStorage.setItem('enabledForRecaptchaV2', 'true');
+                window.localStorage.setItem('enabledForRecaptchaV3', 'true');
+                window.localStorage.setItem('useCapsolver', 'true');
+            """)
+            print(Fore.GREEN + ">>> [CAPSOLVER] Successfully injected API Key into extension localStorage.")
+    except Exception as e:
+        print(Fore.RED + f">>> [CAPSOLVER ERROR] Failed to inject extension config: {e}")
+
 def load_system_data():
     global USERS, VALID_KEYS, ACCESS_KEY, PROVIDER_EMAILS, SITE_MANAGERS
 
@@ -3051,6 +3079,8 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
                         driver = uc.Chrome(options=options)
 
+                        configure_capsolver_extension(driver)
+
                         # --- AGGRESSIVE RESOURCE BLOCKING VIA CDP ---
                         try:
                             # We leave images (.png, .jpg) unblocked here because the bot needs to screenshot the signature!
@@ -3826,6 +3856,7 @@ class CatalystMapper:
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
             self.driver = uc.Chrome(options=options)
+            configure_capsolver_extension(self.driver)
             wait = WebDriverWait(self.driver, 45)
 
             # Login
@@ -3923,6 +3954,7 @@ class CatalystMapper:
             service = Service(DRIVER_PATH)
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
             self.driver = uc.Chrome(options=options)
+            configure_capsolver_extension(self.driver)
             wait = WebDriverWait(self.driver, 20)
 
             # Login
@@ -4071,6 +4103,8 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
         if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
 
         driver = uc.Chrome(options=options)
+
+        configure_capsolver_extension(driver)
         wait = WebDriverWait(driver, 30)
 
         # Login
@@ -4970,7 +5004,11 @@ class UnifiedAuditController:
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
 
-            return uc.Chrome(options=options)
+            drv = uc.Chrome(options=options)
+
+            configure_capsolver_extension(drv)
+
+            return drv
 
         # Attempt 1: Standard Profile
         try:
@@ -5427,6 +5465,8 @@ class UnifiedAuditController:
              service.creationflags = subprocess.CREATE_NO_WINDOW
 
         driver = uc.Chrome(options=options)
+
+        configure_capsolver_extension(driver)
 
         driver.set_page_load_timeout(90)
         wait = WebDriverWait(driver, 45)
