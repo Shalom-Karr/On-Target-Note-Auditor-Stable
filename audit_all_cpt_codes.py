@@ -8089,8 +8089,11 @@ def start_tunnel_and_notify():
     """
     Launches the Permanent Cloudflare Tunnel (audit-bot) and notifies Chat.
     """
+    global notified_chat
+    notified_chat = False
+
     def run_tunnel():
-        notified_chat = False
+        global notified_chat
         while True:
             try:
                 print(Fore.MAGENTA + ">>> STARTING PERMANENT CLOUDFLARE TUNNEL...")
