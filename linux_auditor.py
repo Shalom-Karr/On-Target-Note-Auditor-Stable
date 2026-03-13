@@ -2861,6 +2861,7 @@ MINIMUM DATA REQUIREMENT:
 At least 2.5 unique data items on average must exist per hour of session time. (6 Hour session = minimum 15 data items). Mutiples of data types do not count separately.
 Acceptable data includes trial counts, percentages, frequency counts, duration data, structured skill acquisition data, or manually documented data in the narrative.
 If no measurable data exists anywhere in the note, flag as Risk Level 5.
+EXCEPTION: If the narrative clearly indicates a clinical justification for why data could not be collected (e.g., "The client engaged in severe destructive maladaptive behaviors for the entire session, requiring constant redirection and de-escalation, so no skill targets could be run"), do NOT flag for missing data. The narrative must explicitly justify the absence of data to qualify for this exception.
 
 
     OUTPUT JSON ONLY:
