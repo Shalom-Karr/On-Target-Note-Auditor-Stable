@@ -5703,12 +5703,14 @@ class UnifiedAuditController:
                         self.setup_driver_and_login()
                 scheduling_csv = self.run_scheduling_export()
 
-            # 4. CONCURRENT BCBA & SCHEDULING AUDIT
-            scheduling_thread = None
-            if run_scheduling:
-                if scheduling_csv:
-                    self.log_bcba("Phase 3: Scheduling Audit (Concurrent)", "info")
-                    def scheduling_task():
+            # 4. CONCURRENT BCBA & (SCHEDULING -> RBT) AUDIT
+            # We run the BCBA audit loop on the main thread (using the shared driver),
+            # while running the Scheduling and RBT audits sequentially in a background thread.
+            
+            def scheduling_and_rbt_task():
+                if run_scheduling:
+                    if scheduling_csv:
+                        self.log_bcba("Phase 3: Scheduling Audit (Concurrent)", "info")
                         try:
                             self.process_scheduling_file(scheduling_csv, target_locations=scheduling_locations)
                             self.log_rbt("[SCHEDULING] Processing complete. Generating Report...", "info")
@@ -5720,12 +5722,27 @@ class UnifiedAuditController:
                             self.log_rbt("[SCHEDULING] Audit Complete.", "success")
                         except Exception as e:
                             self.log_rbt(f"[SCHEDULING] Error: {e}", "error")
-                            
-                    scheduling_thread = threading.Thread(target=scheduling_task)
-                    scheduling_thread.start()
-                else:
-                    self.log_rbt("[SCHEDULING] Export Failed. Skipping Scheduling Audit.", "error")
+                    else:
+                        self.log_rbt("[SCHEDULING] Export Failed. Skipping Scheduling Audit.", "error")
 
+                # 5. RBT AUDIT (Runs after Scheduling)
+                if run_rbt:
+                    self.current_phase = "RBT"
+                    if csv_path:
+                        self.log_rbt(f"Phase 4: RBT Audit Sequence for {csv_path}...", "success")
+                        # This will spawn workers and block until finished
+                        self.process_rbt_file(csv_path, target_locations=target_locations)
+                        self.log_rbt("RBT Phase Complete.", "success")
+                    else:
+                        self.log_rbt("RBT Export Failed. Skipping RBT Audit Phase.", "error")
+
+            # Start background thread for Scheduling & RBT
+            bg_thread = None
+            if run_scheduling or run_rbt:
+                bg_thread = threading.Thread(target=scheduling_and_rbt_task)
+                bg_thread.start()
+
+            # Run BCBA on the main thread
             if run_bcba:
                 self.current_phase = "BCBA"
                 self.log_bcba("Phase 3: BCBA Audit Loop", "info")
@@ -5733,20 +5750,9 @@ class UnifiedAuditController:
                     self.setup_driver_and_login()
                 self.run_bcba_audit_loop()
 
-            # Wait for Scheduling to finish before moving to RBT
-            if scheduling_thread:
-                scheduling_thread.join()
-
-            # 5. RBT AUDIT (Sequential - Blocks until done)
-            if run_rbt:
-                self.current_phase = "RBT"
-                if csv_path:
-                    self.log_rbt(f"Phase 4: RBT Audit Sequence for {csv_path}...", "success")
-                    # This will spawn workers and block until finished
-                    self.process_rbt_file(csv_path, target_locations=target_locations)
-                    self.log_rbt("RBT Phase Complete.", "success")
-                else:
-                    self.log_rbt("RBT Export Failed. Skipping RBT Audit Phase.", "error")
+            # Wait for background tasks to finish
+            if bg_thread:
+                bg_thread.join()
 
             # 6. FINALIZE
             self.current_phase = "IDLE"
