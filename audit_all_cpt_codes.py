@@ -93,7 +93,7 @@ DB_FILE = os.path.join(BASE_FOLDER, "audit_history.db")
 DRIVER_PATH = os.path.join(SCRIPT_DIR, 'chromedriver.exe')
 
 try:
-    conn = sqlite3.connect(DB_FILE)
+    conn = sqlite3.connect(DB_FILE, timeout=60)
     conn.execute("PRAGMA journal_mode=WAL;")
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS pending_emails (
@@ -209,6 +209,17 @@ def background_email_sender():
     """Consumes email tasks from PENDING_EMAIL_QUEUE and sends them sequentially."""
     print(Fore.GREEN + ">>> [EMAIL] Background Email Worker Started.")
 
+    smtp_client = None
+
+    def get_smtp():
+        nonlocal smtp_client
+        if smtp_client:
+            try: smtp_client.quit()
+            except: pass
+        smtp_client = smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=45)
+        smtp_client.starttls()
+        smtp_client.login(EMAIL_AUTH_USER, EMAIL_PASSWORD)
+
     while True:
         try:
             task = PENDING_EMAIL_QUEUE.get()
@@ -237,13 +248,17 @@ def background_email_sender():
 
             for attempt in range(3):
                 try:
-                    s = smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=45)
-                    s.starttls()
-                    s.login(EMAIL_AUTH_USER, EMAIL_PASSWORD)
-                    s.sendmail(EMAIL_SENDER, recipients, msg_string)
-                    s.quit()
+                    if not smtp_client:
+                        get_smtp()
+                    
+                    smtp_client.sendmail(EMAIL_SENDER, recipients, msg_string)
                     success = True
                     break
+                except (smtplib.SMTPServerDisconnected, smtplib.SMTPException, OSError) as e:
+                    last_error = str(e)
+                    print(Fore.YELLOW + f">>> [EMAIL] Connection dropped ({last_error}). Reconnecting...")
+                    smtp_client = None # Force reconnect on next attempt
+                    time.sleep(2)
                 except Exception as e:
                     last_error = str(e)
                     time.sleep(2)
@@ -274,6 +289,7 @@ def background_email_sender():
 
         except Exception as e:
             print(Fore.RED + f">>> [EMAIL WORKER CRASH] {e}")
+            smtp_client = None # Reset connection on hard crash
             time.sleep(5)
 
 def parse_time_robust(t_str):
@@ -1360,7 +1376,7 @@ def api_add_skips():
         db_name = "level1_skips_bcba.db" if audit_type == "bcba" else "level1_skips.db"
         db_path = os.path.join(BASE_FOLDER, db_name)
 
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(db_path, timeout=60)
         c = conn.cursor()
         c.execute("CREATE TABLE IF NOT EXISTS level1_skips (id TEXT PRIMARY KEY)")
 
@@ -2044,7 +2060,7 @@ def send_provider_email(provider_id, provider_name, client_name, issue_type, det
         # Insert into SQLite Database
         if billing_id is not None:
             try:
-                conn = sqlite3.connect(DB_FILE)
+                conn = sqlite3.connect(DB_FILE, timeout=60)
                 c = conn.cursor()
                 report_dt = datetime.now().strftime('%Y-%m-%d')
                 c.execute('''INSERT INTO pending_emails (billing_id, email_subject, email_content, file_url, sent_status, report_date)
@@ -2076,7 +2092,7 @@ def send_provider_email(provider_id, provider_name, client_name, issue_type, det
 def send_daily_reports(report_date):
     """Queries pending emails for the specified date and sends them."""
     try:
-        conn = sqlite3.connect(DB_FILE)
+        conn = sqlite3.connect(DB_FILE, timeout=60)
         c = conn.cursor()
         c.execute("SELECT rowid, email_content FROM pending_emails WHERE report_date = ? AND sent_status = 0", (report_date,))
         pending_emails = c.fetchall()
@@ -2088,6 +2104,24 @@ def send_daily_reports(report_date):
 
         sent_count = 0
         import email
+        
+        # Establish a single persistent connection
+        smtp_client = None
+        def get_smtp():
+            nonlocal smtp_client
+            if smtp_client:
+                try: smtp_client.quit()
+                except: pass
+            smtp_client = smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=45)
+            smtp_client.starttls()
+            smtp_client.login(EMAIL_AUTH_USER, EMAIL_PASSWORD)
+
+        try:
+            get_smtp()
+        except Exception as e:
+            print(f">>> Failed initial SMTP connection: {e}")
+            conn.close()
+            return f"SMTP Connection Failed: {e}"
 
         for row_id, email_content in pending_emails:
             try:
@@ -2114,22 +2148,28 @@ def send_daily_reports(report_date):
                 if not recipients:
                     continue
 
-                # Send
-                s = smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=45)
-                s.starttls()
-                s.login(EMAIL_AUTH_USER, EMAIL_PASSWORD)
-                s.sendmail(EMAIL_SENDER, recipients, email_content)
-                s.quit()
+                # Send using persistent connection
+                try:
+                    smtp_client.sendmail(EMAIL_SENDER, recipients, email_content)
+                except (smtplib.SMTPServerDisconnected, smtplib.SMTPException):
+                    # If the connection dropped mid-loop, re-establish and retry once
+                    print(f">>> Reconnecting SMTP for email {row_id}...")
+                    get_smtp()
+                    smtp_client.sendmail(EMAIL_SENDER, recipients, email_content)
 
                 # Mark as sent
                 c.execute("UPDATE pending_emails SET sent_status = 1 WHERE rowid = ?", (row_id,))
                 conn.commit()
                 sent_count += 1
                 print(f">>> Successfully sent pending email {row_id} to {recipients}")
-                time.sleep(1.5) # Prevent rate limiting
+                time.sleep(2.0) # Prevent rate limiting
 
             except Exception as e:
                 print(f">>> Failed to send pending email {row_id}: {e}")
+
+        try:
+            if smtp_client: smtp_client.quit()
+        except: pass
 
         conn.close()
         return f"Successfully sent {sent_count} pending emails for {report_date}"
@@ -2137,6 +2177,83 @@ def send_daily_reports(report_date):
     except Exception as db_e:
         print(f">>> Database Error in send_daily_reports: {db_e}")
         return f"Database Error: {str(db_e)}"
+
+def verify_and_retry_emails():
+    """Waits for the email queue to drain, checks for failed emails, and retries with backoff."""
+    today_str = datetime.now().strftime('%Y-%m-%d')
+    
+    # Wait for the background email worker to finish processing the current queue
+    print(Fore.YELLOW + ">>> [EMAIL VERIFY] Waiting for background email queue to drain...")
+    while not PENDING_EMAIL_QUEUE.empty():
+        time.sleep(5)
+    
+    # Extra buffer for the last email being sent right now
+    time.sleep(10)
+    
+    try:
+        conn = sqlite3.connect(DB_FILE, timeout=60)
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM pending_emails WHERE report_date = ? AND sent_status = 0", (today_str,))
+        count = c.fetchone()[0]
+        conn.close()
+
+        # controller reference will be available globally in the script
+        ctrl = globals().get('controller', None)
+
+        if count == 0:
+            msg = f">>> [EMAIL VERIFY] All emails from today ({today_str}) were successfully sent."
+            print(Fore.GREEN + msg)
+            if ctrl: ctrl.log_rbt(msg, 'success')
+            return
+
+        msg = f">>> [EMAIL VERIFY] Found {count} failed/unsent emails for {today_str}. Initiating retry sequence..."
+        print(Fore.YELLOW + msg)
+        if ctrl: ctrl.log_rbt(msg, 'warning')
+
+        # Retry logic with exponential backoff: 0m (immediate), 5m, 30m, 60m, 120m
+        delays = [0, 5, 30, 60, 120]
+        
+        for i, delay in enumerate(delays):
+            if delay > 0:
+                wait_msg = f">>> [EMAIL RETRY] Waiting {delay} minutes before next attempt..."
+                print(Fore.YELLOW + wait_msg)
+                if ctrl: ctrl.log_rbt(wait_msg, 'warning')
+                
+                # Sleep in increments so we can still print heartbeats or allow interrupt if needed
+                for _ in range(delay * 60):
+                    time.sleep(1)
+            
+            # Send
+            res = send_daily_reports(today_str)
+            print(Fore.CYAN + f">>> [EMAIL RETRY] Attempt {i+1} result: {res}")
+            if ctrl: ctrl.log_rbt(f"Retry Attempt {i+1}: {res}", 'info')
+            
+            # Check if any still remaining
+            conn = sqlite3.connect(DB_FILE, timeout=60)
+            c = conn.cursor()
+            c.execute("SELECT COUNT(*) FROM pending_emails WHERE report_date = ? AND sent_status = 0", (today_str,))
+            rem_count = c.fetchone()[0]
+            conn.close()
+            
+            if rem_count == 0:
+                success_msg = f">>> [EMAIL RETRY] Successfully sent all emails after {i+1} attempts."
+                print(Fore.GREEN + success_msg)
+                if ctrl: ctrl.log_rbt(success_msg, 'success')
+                return
+            else:
+                fail_msg = f">>> [EMAIL RETRY] {rem_count} emails still failed."
+                print(Fore.RED + fail_msg)
+                if ctrl: ctrl.log_rbt(fail_msg, 'error')
+                
+        final_msg = f">>> [EMAIL RETRY] Failed to send all emails after all retry attempts. {rem_count} remaining."
+        print(Fore.RED + final_msg)
+        if ctrl: ctrl.log_rbt(final_msg, 'error')
+
+    except Exception as e:
+        err_msg = f">>> [EMAIL VERIFY ERROR] {e}"
+        print(Fore.RED + err_msg)
+        if ctrl: ctrl.log_rbt(err_msg, 'error')
+
 
 def send_overlap_alert_email(overlaps):
     if not overlaps: return
@@ -2789,7 +2906,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
     def is_already_audited(billing_id):
         try:
-            conn = sqlite3.connect(DB_FILE)
+            conn = sqlite3.connect(DB_FILE, timeout=60)
             c = conn.cursor()
             today = datetime.now().strftime('%Y-%m-%d')
             c.execute("SELECT 1 FROM audited_ids WHERE id = ? AND audit_date = ?", (str(billing_id), today))
@@ -2800,7 +2917,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
     def mark_audited(billing_id):
         try:
-            conn = sqlite3.connect(DB_FILE)
+            conn = sqlite3.connect(DB_FILE, timeout=60)
             c = conn.cursor()
             today = datetime.now().strftime('%Y-%m-%d')
             c.execute("INSERT OR IGNORE INTO audited_ids (id, audit_date, audit_type) VALUES (?, ?, ?)",
@@ -2995,15 +3112,31 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
     worker_crash_count = 0 # Track restarts per worker
     last_crash_time = 0 # Track time of last crash
     driver_dead = False
+    failed_clients = set() # Track clients that completely failed context switch
 
     try:
         for idx, row in df_chunk.iterrows():
             billing_id = str(row.get('Id'))
+            client_id = str(row.get('ClientId')).split('.')[0]
+            map_data = mapping.get(client_id)
+            name = map_data['name'] if map_data else "Unknown"
 
             # CHECKPOINT: Skip if already audited today
             if is_already_audited(billing_id):
                 with progress_counter.get_lock(): progress_counter.value += 1
                 processed_count += 1
+                continue
+
+            # SKIP IF CLIENT FAILED PREVIOUSLY
+            if client_id in failed_clients:
+                res = row.to_dict()
+                res["CAT_Status"] = "CONTEXT SWITCH FAILED (SKIPPED)"
+                res["Risk_Level"] = 5
+                res["Ensora_Site"] = map_data.get('site', 'N/A') if map_data else 'N/A'
+                queue_data.put({'extracted': res})
+                processed_count += 1
+                with progress_counter.get_lock(): progress_counter.value += 1
+                mark_audited(billing_id)
                 continue
 
             # Anti-Thundering Herd Sleep
@@ -3013,9 +3146,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                 res = row.to_dict()
                 res["CAT_Status"] = "WORKER DEAD: Driver Crash"
                 res["Risk_Level"] = 5
-                client_id = str(row.get('ClientId')).split('.')[0]
-                m_data = mapping.get(client_id)
-                res["Ensora_Site"] = m_data.get('site', 'N/A') if m_data else 'N/A'
+                res["Ensora_Site"] = map_data.get('site', 'N/A') if map_data else 'N/A'
                 queue_data.put({'extracted': res})
                 processed_count += 1
                 with progress_counter.get_lock(): progress_counter.value += 1
@@ -3091,11 +3222,6 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                         w_log(f"Skipping {row.get('ClientFirstName', 'Client')} (Scholarship)", "info", item_id=str(row.get('Id')))
                         row_success = True
                         break
-
-                    client_id = str(row.get('ClientId')).split('.')[0]
-                    billing_id = str(row.get('Id'))
-                    map_data = mapping.get(client_id)
-                    name = map_data['name'] if map_data else "Unknown"
 
                     if not map_data:
                         res = row.to_dict()
@@ -3610,11 +3736,14 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                          try: driver.get("https://secure.datafinch.com")
                          except: pass
 
+                         if "CONTEXT SWITCH FAILED" in str(e):
+                             failed_clients.add(client_id)
+
                          # Ensure error is logged to report
                          res = row.to_dict()
                          res["CAT_Status"] = f"WORKER ERROR: {str(e)[:30]}"
                          res["Risk_Level"] = 5
-                         res["Ensora_Site"] = map_data.get('site', 'N/A')
+                         res["Ensora_Site"] = map_data.get('site', 'N/A') if map_data else 'N/A'
                          queue_data.put({'extracted': res})
 
                          # IMPORTANT FIX: Set row_success to True so we SKIP this poison row on the next retry.
@@ -4433,7 +4562,7 @@ class UnifiedAuditController:
                             if rl == 1 and "MISMATCH" not in reason:
                                 import sqlite3
                                 l1_db_path = os.path.join(BASE_FOLDER, "level1_skips_bcba.db")
-                                conn = sqlite3.connect(l1_db_path)
+                                conn = sqlite3.connect(l1_db_path, timeout=60)
                                 c = conn.cursor()
                                 c.execute("CREATE TABLE IF NOT EXISTS level1_skips (id TEXT PRIMARY KEY)")
                                 c.execute("INSERT OR IGNORE INTO level1_skips (id) VALUES (?)", (bid,))
@@ -4517,7 +4646,7 @@ class UnifiedAuditController:
                             if rl == 1 and "TIME MISMATCH" not in status:
                                 import sqlite3
                                 l1_db_path = os.path.join(BASE_FOLDER, "level1_skips.db")
-                                conn = sqlite3.connect(l1_db_path)
+                                conn = sqlite3.connect(l1_db_path, timeout=60)
                                 c = conn.cursor()
                                 c.execute("CREATE TABLE IF NOT EXISTS level1_skips (id TEXT PRIMARY KEY)")
                                 c.execute("INSERT OR IGNORE INTO level1_skips (id) VALUES (?)", (bid,))
@@ -4672,7 +4801,13 @@ class UnifiedAuditController:
             else:
                 # Simple Temp Save
                 fn = os.path.join(RBT_FOLDER, "LIVE_RBT_REPORT.xlsx")
-                df.to_excel(fn, index=False)
+                try:
+                    df.to_excel(fn, index=False)
+                except PermissionError:
+                    fallback_fn = os.path.join(RBT_FOLDER, f"LIVE_RBT_REPORT_{int(time.time())}.xlsx")
+                    self.log_rbt(f"LIVE_RBT_REPORT is locked (likely open in Excel). Saved as {fallback_fn} instead.", "warning")
+                    try: df.to_excel(fallback_fn, index=False)
+                    except: pass
         except Exception as e:
             print(f"RBT Report Error: {e}")
 
@@ -5263,6 +5398,9 @@ class UnifiedAuditController:
 
         options.add_argument("--audit-bot-id=ota-main") # Tag for safe cleanup
         options.add_argument("--start-maximized")
+        options.add_argument("--no-sandbox")
+        options.add_argument("--disable-dev-shm-usage")
+        options.add_argument("--disable-gpu")
 
         # Add Extension and Profile Persistence
         options.add_argument(f"--load-extension={EXT_PATH}")
@@ -5767,6 +5905,9 @@ class UnifiedAuditController:
             self._generate_and_send_logs()
             self.save_snapshot() # <--- SAVE HISTORY
 
+            # --- START EMAIL RETRY / VERIFY THREAD ---
+            threading.Thread(target=verify_and_retry_emails, daemon=True).start()
+
         finally:
             self.is_auditing = False
             self.log_bcba("Audit Sequence Ended. Ready for next run.", "success")
@@ -6041,7 +6182,7 @@ class UnifiedAuditController:
         try:
             import sqlite3
             l1_db_path = os.path.join(BASE_FOLDER, "level1_skips_bcba.db")
-            conn = sqlite3.connect(l1_db_path)
+            conn = sqlite3.connect(l1_db_path, timeout=60)
             c = conn.cursor()
             c.execute("CREATE TABLE IF NOT EXISTS level1_skips (id TEXT PRIMARY KEY)")
             c.execute("SELECT id FROM level1_skips")
@@ -6595,7 +6736,7 @@ class UnifiedAuditController:
             try:
                 import sqlite3
                 l1_db_path = os.path.join(BASE_FOLDER, "level1_skips.db")
-                conn = sqlite3.connect(l1_db_path)
+                conn = sqlite3.connect(l1_db_path, timeout=60)
                 c = conn.cursor()
                 c.execute("CREATE TABLE IF NOT EXISTS level1_skips (id TEXT PRIMARY KEY)")
                 c.execute("SELECT id FROM level1_skips")
@@ -6655,7 +6796,7 @@ class UnifiedAuditController:
 
             worker_id_seq = 1
 
-            self.log_rbt(f"Partitioning workload by Location (SEQUENTIAL MODE - 1 worker per 9 sessions)...", "info")
+            self.log_rbt(f"Partitioning workload by Location (SEQUENTIAL MODE - 1 worker per 5 sessions)...", "info")
 
             for location, group_df in grouped:
                 count = len(group_df)
@@ -6671,14 +6812,16 @@ class UnifiedAuditController:
                     if location_restarts > 0:
                         progress_counter.value = location_start_progress
 
-                    # Rule: 1 browser per 9 sessions (Increased density)
-                    needed_workers = int(np.ceil(count / 9))
-                    if needed_workers > 60: needed_workers = 60
+                    # Rule: 1 browser per 5 sessions (Increased density for faster processing)
+                    needed_workers = int(np.ceil(count / 5))
+                    # Allow up to 100 workers globally per location batch
+                    if needed_workers > 100: needed_workers = 100
 
                     self.log_rbt(f"Processing Location: {location} | Sessions: {count} | Workers: {needed_workers}", "info")
 
                     # --- RAM-Aware Spawning ---
-                    while psutil.virtual_memory().percent > 85:
+                    # Lowered threshold slightly to prevent OS paging thrash with high worker counts
+                    while psutil.virtual_memory().percent > 80:
                         self.log_rbt(f"⚠️ System RAM is high ({psutil.virtual_memory().percent}%). Waiting 30s before spawning new workers...", "warning")
                         time.sleep(30)
 
