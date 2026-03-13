@@ -20,3 +20,8 @@ rm capsolver.zip
 
 # Install Python requirements
 pip install -r requirements.txt
+
+# Install Cloudflare Tunnel (cloudflared) for Linux
+curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+sudo dpkg -i cloudflared.deb
+rm cloudflared.deb
