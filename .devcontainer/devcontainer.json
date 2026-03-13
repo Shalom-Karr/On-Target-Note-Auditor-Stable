@@ -1,12 +1,12 @@
 {
-  "name": "Linux Desktop",
-  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "name": "Audit Bot Dev Container",
+  "image": "mcr.microsoft.com/devcontainers/python:3.11",
   "features": {
     "ghcr.io/devcontainers/features/desktop-lite:1": {
       "password": "vscode"
     }
   },
-  "forwardPorts": [6080, 5901],
+  "forwardPorts": [6080, 5901, 5000],
   "portsAttributes": {
     "6080": {
       "label": "Desktop (Web VNC)",
@@ -15,7 +15,11 @@
     "5901": {
       "label": "Desktop (VNC Client)",
       "onAutoForward": "silent"
+    },
+    "5000": {
+      "label": "Flask UI",
+      "onAutoForward": "notify"
     }
   },
-  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y xterm x11-apps dbus-x11"
+  "postCreateCommand": "bash .devcontainer/setup.sh"
 }

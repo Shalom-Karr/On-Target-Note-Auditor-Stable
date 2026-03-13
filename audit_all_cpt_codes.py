@@ -45,6 +45,7 @@ from email.utils import formataddr
 from bs4 import BeautifulSoup
 
 # SELENIUM AUTOMATION
+import undetected_chromedriver as uc
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -2971,7 +2972,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                 # Random stagger for login
                 time.sleep(secrets.choice([1, 2, 3, 5, 8]))
 
-                options = webdriver.ChromeOptions()
+                options = uc.ChromeOptions()
                 options.page_load_strategy = 'eager'
                 options.add_argument("--audit-bot-id=ota-main")
                 options.add_argument("--start-maximized")
@@ -3042,7 +3043,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
                         if os.name == 'nt' and service: service.creationflags = subprocess.CREATE_NO_WINDOW
 
-                        driver = webdriver.Chrome(service=service, options=options)
+                        driver = uc.Chrome(options=options)
 
                         # --- AGGRESSIVE RESOURCE BLOCKING VIA CDP ---
                         try:
@@ -3797,7 +3798,7 @@ class CatalystMapper:
                 try: os.remove(f)
                 except: pass
 
-            options = webdriver.ChromeOptions()
+            options = uc.ChromeOptions()
             options.page_load_strategy = 'eager'
             options.add_argument("--audit-bot-id=ota-main")
             options.add_argument("--start-maximized")
@@ -3818,7 +3819,7 @@ class CatalystMapper:
                     time.sleep(2)
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
-            self.driver = webdriver.Chrome(service=service, options=options)
+            self.driver = uc.Chrome(options=options)
             wait = WebDriverWait(self.driver, 45)
 
             # Login
@@ -3906,7 +3907,7 @@ class CatalystMapper:
         self.log(f"Attempting to fix {len(missing_list)} missing Catalyst IDs...", "info")
 
         try:
-            options = webdriver.ChromeOptions()
+            options = uc.ChromeOptions()
 
             options.add_argument("--audit-bot-id=ota-fixer")
             options.add_argument("--start-maximized")
@@ -3915,7 +3916,7 @@ class CatalystMapper:
 
             service = Service(DRIVER_PATH)
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
-            self.driver = webdriver.Chrome(service=service, options=options)
+            self.driver = uc.Chrome(options=options)
             wait = WebDriverWait(self.driver, 20)
 
             # Login
@@ -4049,7 +4050,7 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
             try: driver.quit()
             except: pass
 
-        options = webdriver.ChromeOptions()
+        options = uc.ChromeOptions()
 
         options.add_argument("--audit-bot-id=ota-sched")
         options.add_argument("--start-maximized")
@@ -4063,7 +4064,7 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
         service = Service(driver_path)
         if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
 
-        driver = webdriver.Chrome(service=service, options=options)
+        driver = uc.Chrome(options=options)
         wait = WebDriverWait(driver, 30)
 
         # Login
@@ -4928,7 +4929,7 @@ class UnifiedAuditController:
         EXT_PATH = os.path.abspath(os.path.join(SCRIPT_DIR, "capsolver_extension"))
 
         def create_driver(clean_profile=False):
-            options = webdriver.ChromeOptions()
+            options = uc.ChromeOptions()
             options.page_load_strategy = 'eager'
             options.add_argument("--audit-bot-id=ota-unified")
             options.add_argument("--start-maximized")
@@ -4963,7 +4964,7 @@ class UnifiedAuditController:
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
 
-            return webdriver.Chrome(service=service, options=options)
+            return uc.Chrome(options=options)
 
         # Attempt 1: Standard Profile
         try:
@@ -5396,7 +5397,7 @@ class UnifiedAuditController:
         BOT_PROFILE = os.path.join(SCRIPT_DIR, "bot_profile")
         EXT_PATH = os.path.abspath(os.path.join(SCRIPT_DIR, "capsolver_extension"))
 
-        options = webdriver.ChromeOptions()
+        options = uc.ChromeOptions()
 
         options.add_argument("--audit-bot-id=ota-main") # Tag for safe cleanup
         options.add_argument("--start-maximized")
@@ -5419,7 +5420,7 @@ class UnifiedAuditController:
         if os.name == 'nt':
              service.creationflags = subprocess.CREATE_NO_WINDOW
 
-        driver = webdriver.Chrome(service=service, options=options)
+        driver = uc.Chrome(options=options)
 
         driver.set_page_load_timeout(90)
         wait = WebDriverWait(driver, 45)
