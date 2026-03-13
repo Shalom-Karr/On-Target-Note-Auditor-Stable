@@ -468,13 +468,13 @@ def cleanup_old_screenshots():
         if not os.path.exists(SCREENSHOT_DIR): return
 
         now = time.time()
-        two_days_ago = now - (2 * 24 * 3600)
+        three_days_ago = now - (3 * 24 * 3600)
 
         count = 0
         for fname in os.listdir(SCREENSHOT_DIR):
             path = os.path.join(SCREENSHOT_DIR, fname)
             if os.path.isfile(path):
-                if os.path.getmtime(path) < two_days_ago:
+                if os.path.getmtime(path) < three_days_ago:
                     try:
                         os.remove(path)
                         count += 1
@@ -3539,6 +3539,55 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                                 time.sleep(1) # Wait before retry
                                 continue
 
+                        
+                        if not best_match:
+                            w_log(f"Initial check failed for {name}. Resizing window and re-checking...", "warning")
+                            try:
+                                driver.set_window_size(1920, 1920)
+                                driver.refresh()
+                                time.sleep(3) # Let CSS and fonts load completely
+                                wait.until(EC.presence_of_element_located((By.CLASS_NAME, "soapNoteResponseData")))
+                                time.sleep(2)
+                                
+                                # One last search attempt
+                                rows_els = driver.find_elements(By.CLASS_NAME, "soapNoteResponseData")
+                                candidate_matches = []
+                                cr_p_last = str(row.get('ProviderLastName', '')).lower().strip()
+
+                                for i in range(len(rows_els)):
+                                    try:
+                                        current_row = driver.find_elements(By.CLASS_NAME, "soapNoteResponseData")[i]
+                                        cells = current_row.find_elements(By.TAG_NAME, "td")
+                                        if len(cells) < 5: continue
+
+                                        cat_date = cells[2].text.strip()
+                                        cat_prov = cells[3].text.strip().lower()
+                                        cat_time = cells[4].text.strip()
+
+                                        date_match = False
+                                        if dos_clean in cat_date: date_match = True
+                                        try:
+                                            if pd.to_datetime(cat_date).date() == pd.to_datetime(dos_clean).date():
+                                                date_match = True
+                                        except: pass
+
+                                        if date_match:
+                                            prov_match = True if cr_p_last and cr_p_last in cat_prov else False
+                                            cat_s = parse_time_robust(cat_time)
+                                            diff = abs(cr_s - cat_s) if cr_s is not None and cat_s is not None else 999
+                                            score = diff - 1000 if prov_match else diff
+
+                                            candidate_matches.append({"index": i, "diff": diff, "score": score, "raw": cat_time, "date": cat_date, "prov": cat_prov})
+                                            if diff == 0 and prov_match: break
+                                    except Exception: continue
+
+                                if candidate_matches:
+                                    candidate_matches.sort(key=lambda x: x["score"])
+                                    if candidate_matches[0]["diff"] <= 14:
+                                        best_match = candidate_matches[0]
+                                        w_log(f"Second check succeeded for {name}!", "success")
+                            except Exception: pass
+
                         if best_match:
                             # Re-find for click
                             rows_els = driver.find_elements(By.CLASS_NAME, "soapNoteResponseData")
@@ -4357,6 +4406,39 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                                         except: pass
 
                                     break
+                    except: pass
+
+                if not note_found:
+                    w_log(f"Initial scheduling check failed for {row.get('ClientFirstName')} {row.get('ClientLastName')}. Resizing window and re-checking...", "warning")
+                    try:
+                        driver.set_window_size(1920, 1920)
+                        driver.refresh()
+                        time.sleep(3)
+                        wait.until(EC.presence_of_element_located((By.CLASS_NAME, "soapNoteResponseData")))
+                        time.sleep(2)
+                        
+                        rows_els = driver.find_elements(By.CLASS_NAME, "soapNoteResponseData")
+                        for i in range(len(rows_els)):
+                            try:
+                                r_el = driver.find_elements(By.CLASS_NAME, "soapNoteResponseData")[i]
+                                cells = r_el.find_elements(By.TAG_NAME, "td")
+                                if len(cells) < 5: continue
+                                cat_date_str = cells[2].text.strip()
+                                cat_time = cells[4].text.strip()
+                                date_match = False
+                                if dos_str in cat_date_str: date_match = True
+                                else:
+                                    try:
+                                        if pd.to_datetime(cat_date_str).date() == target_date: date_match = True
+                                    except: pass
+                                if date_match:
+                                    cat_min = parse_time_robust(cat_time)
+                                    if target_min is not None and cat_min is not None:
+                                        if abs(target_min - cat_min) < 30:
+                                            note_found = True
+                                            w_log("Note found on second check!", "success")
+                                            break
+                            except: pass
                     except: pass
 
                 # Final Status Set
@@ -5521,7 +5603,6 @@ class UnifiedAuditController:
         options.add_argument(f"--load-extension={EXT_PATH}")
         options.add_argument(f"--user-data-dir={BOT_PROFILE}")
 
-        options.add_experimental_option('excludeSwitches', ['enable-logging', 'enable-automation'])
         options.add_experimental_option('useAutomationExtension', False)
 
         prefs = {"download.default_directory": RBT_DOWNLOADS, "download.prompt_for_download": False}
