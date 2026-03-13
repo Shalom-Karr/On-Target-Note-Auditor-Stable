@@ -1990,8 +1990,7 @@ def send_provider_email(provider_id, provider_name, client_name, issue_type, det
         from email.utils import formataddr
         msg = MIMEMultipart('related')
         # Use alias and custom display name
-        msg['From'] = formataddr(("Joshua Gross", "joshua@ontargetaba.com"))
-        msg.add_header('reply-to', "compliance@ontargetaba.com")
+        msg['From'] = formataddr(("Note Compliance", "compliance@ontargetaba.com"))
         msg['To'] = prov_email
 
         # CC Logic
