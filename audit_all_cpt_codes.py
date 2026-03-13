@@ -6643,7 +6643,7 @@ class UnifiedAuditController:
                         if len(chunk) == 0: continue
                         
                         # Calculate a localized delay (10 seconds per worker in THIS location batch)
-                        local_stagger_delay = (i + 1) * 10 
+                        local_stagger_delay = i * 10
                         
                         # Pass location, driver_lock, and local_stagger_delay
                         p = multiprocessing.Process(target=worker_task, args=(
