@@ -91,8 +91,7 @@ PROVIDER_EMAIL_FILE = os.path.join(SCRIPT_DIR, "provider_emails.csv")
 SITE_MANAGER_FILE = os.path.join(SCRIPT_DIR, "site_managers.json")
 MAP_FILE = os.path.join(SCRIPT_DIR, "SOAP Note Checker", "ensora_map.json") # Reusing existing map location
 DB_FILE = os.path.join(BASE_FOLDER, "audit_history.db")
-driver_name = 'chromedriver.exe' if os.name == 'nt' else 'chromedriver'
-DRIVER_PATH = os.path.join(SCRIPT_DIR, driver_name)
+DRIVER_PATH = os.path.join(SCRIPT_DIR, 'chromedriver.exe')
 
 try:
     conn = sqlite3.connect(DB_FILE, timeout=60)
@@ -126,18 +125,17 @@ except Exception as e:
 # --- BROWSER CLEANUP ---
 # (Duplicate removed - using psutil-based version below)
 
+
 # LOAD CREDENTIALS
 try:
     from dotenv import load_dotenv
-    load_dotenv() # Load from .env file if present
-except ImportError:
+    load_dotenv()
+except:
     pass
 
-# Helper to load from os.environ with fallback to json for backward compatibility if needed, but primary is os.environ
 def get_env_var(key, default=""):
     return os.environ.get(key, default)
 
-# CREDENTIALS & KEYS
 CR_USER = get_env_var("CR_USER", "")
 CR_PASS = get_env_var("CR_PASS", "")
 CR_CONTACT_ID = get_env_var("CR_CONTACT_ID", "4660584")
@@ -158,23 +156,23 @@ ENABLE_PROVIDER_EMAILS = True   # Controls individual emails to Providers (High 
 ENABLE_REPORT_SEND = True        # Controls sending the final Excel reports via Email
 
 SMTP_SERVER = get_env_var("SMTP_SERVER", "smtp-relay.gmail.com")
-SMTP_PORT = get_env_var("SMTP_PORT", "587")
-try: SMTP_PORT = int(SMTP_PORT)
-except: SMTP_PORT = 587
-
+SMTP_PORT = int(get_env_var("SMTP_PORT", "587"))
 EMAIL_AUTH_USER = get_env_var("EMAIL_AUTH_USER", "")
 EMAIL_SENDER = get_env_var("EMAIL_SENDER", "")
 EMAIL_PASSWORD = get_env_var("EMAIL_PASSWORD", "")
 
-# Report receivers might be a comma separated string in ENV
-_receivers_raw = get_env_var("REPORT_RECEIVERS", "")
-REPORT_RECEIVERS = [x.strip() for x in _receivers_raw.split(',')] if _receivers_raw else []
+REPORT_RECEIVERS = [
+    "office@ontargetaba.com",
+    "tzippy@ontargetaba.com",
+    "Jessica.salyers@ontargetaba.com"
+]
 
 AI_API_KEY = get_env_var("AI_API_KEY", "")
 GCP_PROJECT_ID = get_env_var("GCP_PROJECT_ID", "")
 MODEL_ID = get_env_var("MODEL_ID", "gemini-3-flash-preview")
 
 GOOGLE_CHAT_WEBHOOK = get_env_var("GOOGLE_CHAT_WEBHOOK", "")
+
 
 # GOOGLE LIBS
 try:
@@ -295,7 +293,34 @@ def background_email_sender():
             smtp_client = None # Reset connection on hard crash
             time.sleep(5)
 
+
+def configure_capsolver_extension(driver):
+    """Navigates to the extension page to inject the API key directly into localStorage."""
+    if not CAPSOLVER_KEY: return
+    try:
+        driver.get("chrome://extensions")
+        time.sleep(1)
+        ext_id = driver.execute_script(
+            "return document.querySelector('extensions-manager').shadowRoot"
+            ".querySelector('extensions-item-list').shadowRoot"
+            ".querySelector('extensions-item').id"
+        )
+        if ext_id:
+            driver.get(f"chrome-extension://{ext_id}/index.html")
+            time.sleep(1)
+            driver.execute_script(f"""
+                window.localStorage.setItem('apiKey', '{CAPSOLVER_KEY}');
+                window.localStorage.setItem('enabledForHCaptcha', 'true');
+                window.localStorage.setItem('enabledForRecaptchaV2', 'true');
+                window.localStorage.setItem('enabledForRecaptchaV3', 'true');
+                window.localStorage.setItem('useCapsolver', 'true');
+            """)
+            print(Fore.GREEN + ">>> [CAPSOLVER] Successfully injected API Key into extension localStorage.")
+    except Exception as e:
+        print(Fore.RED + f">>> [CAPSOLVER ERROR] Failed to inject extension config: {e}")
+
 def parse_time_robust(t_str):
+
     """
     Robustly parses a time string into total minutes from midnight.
     Handles ranges (09:30 AM - 11:30 AM), different formats, and NaNs.
@@ -324,34 +349,6 @@ def parse_time_robust(t_str):
                 return hr * 60 + mn
         except: pass
         return None
-
-def configure_capsolver_extension(driver):
-    """Navigates to the extension page to inject the API key directly into localStorage."""
-    if not CAPSOLVER_KEY: return
-    try:
-        # Navigate to Chrome extensions to extract the dynamically assigned ID
-        driver.get("chrome://extensions")
-        time.sleep(1)
-        ext_id = driver.execute_script(
-            "return document.querySelector('extensions-manager').shadowRoot"
-            ".querySelector('extensions-item-list').shadowRoot"
-            ".querySelector('extensions-item').id"
-        )
-        if ext_id:
-            # Navigate to the extension's local context to access its localStorage
-            driver.get(f"chrome-extension://{ext_id}/index.html")
-            time.sleep(1)
-            # Inject the key and enable solving features
-            driver.execute_script(f"""
-                window.localStorage.setItem('apiKey', '{CAPSOLVER_KEY}');
-                window.localStorage.setItem('enabledForHCaptcha', 'true');
-                window.localStorage.setItem('enabledForRecaptchaV2', 'true');
-                window.localStorage.setItem('enabledForRecaptchaV3', 'true');
-                window.localStorage.setItem('useCapsolver', 'true');
-            """)
-            print(Fore.GREEN + ">>> [CAPSOLVER] Successfully injected API Key into extension localStorage.")
-    except Exception as e:
-        print(Fore.RED + f">>> [CAPSOLVER ERROR] Failed to inject extension config: {e}")
 
 def load_system_data():
     global USERS, VALID_KEYS, ACCESS_KEY, PROVIDER_EMAILS, SITE_MANAGERS
@@ -5820,18 +5817,15 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            if os.name == 'nt':
-                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-            else:
-                os.system("pkill -f cloudflared")
+            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
 
-            if os.path.exists("update.sh"):
+            if os.path.exists("update.bat"):
                 print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("bash update.sh")
+                os.system("update.bat")
 
             time.sleep(2)
 
-            print(Fore.YELLOW + ">>> Shutting down current session and triggering auto-restart...")
+            print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
             if os.name == 'nt':
                 import ctypes
                 import subprocess
@@ -7238,18 +7232,15 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            if os.name == 'nt':
-                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-            else:
-                os.system("pkill -f cloudflared")
+            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
 
-            if os.path.exists("update.sh"):
+            if os.path.exists("update.bat"):
                 print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("bash update.sh")
+                os.system("update.bat")
 
             time.sleep(2)
 
-            print(Fore.YELLOW + ">>> Shutting down current session and triggering auto-restart...")
+            print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
             if os.name == 'nt':
                 import ctypes
                 import subprocess
@@ -7291,18 +7282,15 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            if os.name == 'nt':
-                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-            else:
-                os.system("pkill -f cloudflared")
+            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
 
-            if os.path.exists("update.sh"):
+            if os.path.exists("update.bat"):
                 print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("bash update.sh")
+                os.system("update.bat")
 
             time.sleep(2)
 
-            print(Fore.YELLOW + ">>> Shutting down current session and triggering auto-restart...")
+            print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
             if os.name == 'nt':
                 import ctypes
                 import subprocess
@@ -7352,18 +7340,15 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            if os.name == 'nt':
-                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-            else:
-                os.system("pkill -f cloudflared")
+            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
 
-            if os.path.exists("update.sh"):
+            if os.path.exists("update.bat"):
                 print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("bash update.sh")
+                os.system("update.bat")
 
             time.sleep(2)
 
-            print(Fore.YELLOW + ">>> Shutting down current session and triggering auto-restart...")
+            print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
             if os.name == 'nt':
                 import ctypes
                 import subprocess
@@ -7806,9 +7791,33 @@ def smart_scheduler():
             # --- AUTO-RESTART LOGIC ---
             print(Fore.MAGENTA + f">>> [SCHEDULER] Audit for {logical_date} completed. Restarting application for fresh session...")
             time.sleep(5)
-            # We use os._exit(0) to kill the current process immediately. 
-            # The audit_watchdog.py will detect the server is down and spawn a new one!
-            os._exit(0)
+            
+            if os.name == 'nt':
+                import ctypes
+                import subprocess
+                
+                # Calculate the NEXT logical date for the new window title
+                target_dt_next = now.replace(hour=22, minute=30, second=0, microsecond=0)
+                if current_m >= target_time_minutes:
+                    target_dt_next += timedelta(days=1)
+                
+                next_logical_date = target_dt_next.strftime("%Y-%m-%d")
+                new_title = f"Audit Bot Server [{next_logical_date}]"
+                
+                # Launch new window
+                cmd = f'start "{new_title}" cmd /c python "{sys.argv[0]}"'
+                subprocess.Popen(cmd, shell=True)
+                
+                # Wait a moment for it to spawn, then kill this process and window
+                time.sleep(2)
+                
+                # This explicitly kills the current console window host
+                pid = os.getpid()
+                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
+                os._exit(0)
+            else:
+                # Linux rollover
+                os.execl(sys.executable, sys.executable, *sys.argv)
 
         else:
             # Audit has already run for this logical date. Calculate sleep until next target.
