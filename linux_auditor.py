@@ -5295,8 +5295,6 @@ class UnifiedAuditController:
                 temp_profile = os.path.join(SCRIPT_DIR, "temp_profile_" + str(int(time.time())))
                 options.add_argument(f"--user-data-dir={temp_profile}")
 
-            options.add_experimental_option('useAutomationExtension', False)
-
             # Set Download Preferences
             prefs = {"download.default_directory": RBT_DOWNLOADS, "download.prompt_for_download": False}
             options.add_experimental_option("prefs", prefs)
@@ -5760,8 +5758,6 @@ class UnifiedAuditController:
         options.add_argument(f"--load-extension={EXT_PATH}")
         options.add_argument(f"--user-data-dir={BOT_PROFILE}")
 
-        options.add_experimental_option('useAutomationExtension', False)
-
         prefs = {"download.default_directory": RBT_DOWNLOADS, "download.prompt_for_download": False}
         options.add_experimental_option("prefs", prefs)
 
@@ -6135,11 +6131,15 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+            if os.name == 'nt':
+                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+            else:
+                os.system("pkill -f cloudflared 2>/dev/null || true")
 
-            if os.path.exists("update.bat"):
+            update_script = "update.bat" if os.name == 'nt' else "update.sh"
+            if os.path.exists(update_script):
                 print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("update.bat")
+                os.system(update_script if os.name == 'nt' else f"bash {update_script}")
 
             time.sleep(2)
 
@@ -7550,11 +7550,15 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+            if os.name == 'nt':
+                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+            else:
+                os.system("pkill -f cloudflared 2>/dev/null || true")
 
-            if os.path.exists("update.bat"):
+            update_script = "update.bat" if os.name == 'nt' else "update.sh"
+            if os.path.exists(update_script):
                 print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("update.bat")
+                os.system(update_script if os.name == 'nt' else f"bash {update_script}")
 
             time.sleep(2)
 
@@ -7600,11 +7604,15 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+            if os.name == 'nt':
+                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+            else:
+                os.system("pkill -f cloudflared 2>/dev/null || true")
 
-            if os.path.exists("update.bat"):
+            update_script = "update.bat" if os.name == 'nt' else "update.sh"
+            if os.path.exists(update_script):
                 print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("update.bat")
+                os.system(update_script if os.name == 'nt' else f"bash {update_script}")
 
             time.sleep(2)
 
@@ -7658,11 +7666,15 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+            if os.name == 'nt':
+                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+            else:
+                os.system("pkill -f cloudflared 2>/dev/null || true")
 
-            if os.path.exists("update.bat"):
+            update_script = "update.bat" if os.name == 'nt' else "update.sh"
+            if os.path.exists(update_script):
                 print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("update.bat")
+                os.system(update_script if os.name == 'nt' else f"bash {update_script}")
 
             time.sleep(2)
 
