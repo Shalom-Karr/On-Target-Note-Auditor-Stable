@@ -186,6 +186,7 @@ except ImportError:
     GOOGLE_LIBS_AVAILABLE = False
 
 SERVICE_ACCOUNT_FILE = os.path.join(SCRIPT_DIR, 'service_account.json')
+env_config = {}
 DRIVE_FOLDER_ID = env_config.get("DRIVE_FOLDER_ID", "")
 
 # GLOBALS
