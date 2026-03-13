@@ -8164,9 +8164,12 @@ def start_tunnel_and_notify():
     """
     Launches the Permanent Cloudflare Tunnel (audit-bot) and notifies Chat.
     """
-    def run_tunnel():
-        notified_chat = False
+    global notified_chat
+    notified_chat = False
 
+    def run_tunnel():
+        global notified_chat
+        
         # Write tunnel credentials from env var if available
         creds_json = os.environ.get("CLOUDFLARED_CREDENTIALS", "")
         creds_dir = os.path.expanduser("~/.cloudflared")
