@@ -1,76 +1,63 @@
-# OTA Unified Audit Bot (CentralReach)
+# Unified Audit Command Center
 
-This repository contains the core automation suite for performing clinical documentation and billing audits across CentralReach (Ensora) using Selenium and Google Gemini AI. The application features a robust multi-processing architecture designed to run continuously on a Windows VPS, complete with automatic crash recovery, rate-limiting handlers, and a Flask-based local dashboard.
+This is the main repository for the automated CentralReach and Ensora clinical audit system.
 
-## 🚀 Core Features
+## Setup Instructions
 
-- **Multi-Phased Auditing:**
-  - **Phase 1 (RBT):** Downloads RBT timesheets, scans for overlapping compliance failures, filters by scholarship/educational, and utilizes multiple concurrent Chrome workers to verify notes and signatures via AI.
-  - **Phase 2 (BCBA):** Automatically harvests billable BCBA sessions directly from CentralReach grids and verifies protocol modifications and parent training documentation.
-  - **Phase 3 (Scheduling):** Identifies unconverted sessions in the scheduling module.
-- **AI Integration:** Uses Google Gemini (Vision & Text) to contextually analyze clinical notes, flag inappropriate content, verify diagnoses, and check handwritten signatures.
-- **High Concurrency & Stability:** 
-  - Dynamic RAM-aware worker spawning (up to 30 workers per location).
-  - Serialized browser initialization (Slot System) using Multiprocessing Locks to prevent CPU thundering herds.
-  - SQLite-backed checkpointing to allow seamless resume-after-crash without duplicating work.
-- **Automated Notifications:** Sends real-time Google Chat cards and detailed provider emails (via SMTP) for high-risk or missing documentation. Generates and uploads final formatted Excel reports to Google Drive.
-- **Self-Healing:** Built-in watchdog (`audit_watchdog.py`) monitors for 15-minute stalls, orphaned browsers, and memory leaks. Automatically recycles corrupted Chrome instances and gracefully resumes operations.
-- **CAPTCHA Bypass:** Uses CapSolver via a local unpacked Chrome extension to automatically solve ReCaptcha/hCaptcha challenges during CentralReach login.
+### 1. Requirements
+- Python 3.10+
+- Google Chrome installed on the host machine.
+- Valid credentials in `env.json` (see below).
 
-## 📁 Architecture & File Structure
+### 2. Environment Configuration (`env.json`)
+You must create a file named `env.json` in the root directory (`C:\pythonautomation\env.json`). This file is ignored by Git to protect your credentials.
 
-### Core Application
-- **`audit_all_cpt_codes.py`**: The monolithic core application. Contains the Flask web server, the `UnifiedAuditController`, the Selenium browser initialization routines, the multiprocessing worker functions, and the AI evaluation logic.
-- **`audit_watchdog.py`**: A lightweight supervisor script. Ensures the main `audit_all_cpt_codes.py` process stays alive and automatically restarts it if a fatal system-level crash occurs.
-- **`audit_watchdog.py`**: The primary entry point. Launches the watchdog in a resilient loop.
-- **`update.bat`**: (Optional) Called dynamically at midnight during the daily restart sequence to fetch the latest source code before rebooting.
-
-### Configuration & Credentials (Not in version control) **DO NOT COMMIT THESE FILES.**
-- **`env.json`**: The master credential file. Contains CentralReach logins, SMTP credentials, Google Drive IDs, Google Chat Webhooks, Gemini AI Keys, and CapSolver API Keys.
-- **`service_account.json`**: GCP Service account credentials for Google Drive API uploads.
-- **`users.json`**: Defines valid logins and roles for the local Flask dashboard.
-- **`site_managers.json`**: Maps location codes (e.g., `CLE-COM`) to the email addresses of the site directors who should receive the final audit reports.
-
-### Persistent State
-- **`Unified_Audit_Data/audit_history.db`**: SQLite database storing the `audited_ids` (checkpointing to prevent re-auditing the same row in a 24hr period) and `pending_emails` (email queue).
-- **`level1_skips.db` / `level1_skips_bcba.db`**: Stores low-risk (compliant) IDs to permanently skip them in future runs to save API costs and time.
-- **`bot_profile/`**: The persistent Chrome User Data directory. Stores cookies, local storage, and the active session state to minimize login friction.
-
-### Extensions & Assets
-- **`capsolver_extension/`**: An unpacked Chrome extension loaded directly into the headless browsers to solve CAPTCHAs.
-
----
-
-## 🛠️ Developer Setup
-
-### Prerequisites
-1. **Python 3.10+** installed and added to your system PATH.
-2. Google Chrome installed.
-3. Appropriate `chromedriver.exe` matching your Chrome version placed in the root directory.
-
-### Installation
-1. Clone this repository to your machine (e.g., `C:\PythonAutomation`).
-2. Install the required Python packages:
-   ```bash
-   pip install selenium pandas openpyxl requests psutil flask waitress google-generativeai google-api-python-client google-auth-httplib2 google-auth-oauthlib capsolver
-   ```
-3. Request a copy of the `env.json`, `service_account.json`, and `users.json` from the team administrator and place them in the root directory.
-
-### Running the Application
-Always run the application via the watchdog to ensure it benefits from crash recovery:
-```cmd
-python audit_watchdog.py
+Example `env.json`:
+```json
+{
+    "CR_USER": "your_cr_email@example.com",
+    "CR_PASS": "your_cr_password",
+    "CR_CONTACT_ID": "1234567",
+    "ENSORA_USER": "your_ensora_username",
+    "ENSORA_PASS": "your_ensora_password",
+    "SMTP_SERVER": "smtp-relay.gmail.com",
+    "SMTP_PORT": 587,
+    "EMAIL_AUTH_USER": "your_email@example.com",
+    "EMAIL_SENDER": "compliance@yourdomain.com",
+    "EMAIL_PASSWORD": "your_16_char_app_password",
+    "REPORT_RECEIVERS": [
+        "manager1@example.com",
+        "manager2@example.com"
+    ],
+    "AI_API_KEY": "your_gemini_api_key",
+    "GCP_PROJECT_ID": "your_gcp_project_id",
+    "MODEL_ID": "gemini-3-flash-preview",
+    "GOOGLE_CHAT_WEBHOOK": "your_google_chat_webhook_url",
+    "DRIVE_FOLDER_ID": "your_google_drive_folder_id",
+    "CAPSOLVER_KEY": "your_capsolver_api_key"
+}
 ```
 
-### Accessing the Dashboard
-Once the server initializes, you can access the live progress dashboard locally via:
-- `http://localhost:8000`
+### 3. Running the Bot
 
----
+To start the server, simply run the batch file:
+```cmd
+start_bot.bat
+```
 
-## ⚙️ Key Technical Notes for Developers
+Or run it directly via Python:
+```cmd
+python audit_all_cpt_codes.py
+```
 
-- **Resource Blocking (CDP):** To optimize RAM and load times, the headless workers use Chrome DevTools Protocol (`execute_cdp_cmd`) to aggressively block CSS, fonts, and trackers. Images are intentionally left *unblocked* so the bot can capture signature screenshots.
-- **Throttling & 429s:** The Gemini AI calls (`_call_gemini`) utilize an exponential backoff with jitter. If workers hit an HTTP 429 (Too Many Requests), they will gracefully pause up to 60 seconds rather than crashing.
-- **Context Switching:** When navigating between patients in CentralReach, the bot searches the name, parses the DOM, and specifically avoids clicking dropdown items containing the `inactive-student` class to prevent getting stuck in Read-Only modes.
-- **Nightly Rollover:** At midnight, the application performs a "hard reset" to prevent memory leaks. It force-kills all `cloudflared.exe` tunnels, calls `update.bat`, launches a new terminal process, and gracefully terminates the old one.
+### 4. Accessing the Dashboard
+
+Once the script is running, it will automatically launch a secure Cloudflare tunnel. You can access the live command center from any browser using the permanent magic link:
+
+**https://audit.ontargetnotes.com/?key=vtPWra43JcEEq49Mop3FGQEo75thHR**
+
+### 5. Features
+- **Daily Automated Audits:** The bot is configured to automatically trigger a full system audit every day at **10:30 PM (22:30)**.
+- **Auto-Retry Emails:** At the end of every audit, the bot verifies that all emails were sent successfully. If Google rate-limits the connection, it automatically enters an exponential backoff sequence (0m, 5m, 30m, 1h, 2h) until the backlog is cleared.
+- **Manual Retry:** You can manually force a retry of today's failed emails by running `python retry_emails_today.py`.
+- **Crash Recovery:** Features automatic context-switch recovery, Chrome sandbox protection, and strict SQLite timeouts to prevent deadlock under heavy concurrency (up to 100 simultaneous workers).

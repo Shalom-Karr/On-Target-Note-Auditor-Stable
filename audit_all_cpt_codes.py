@@ -5006,7 +5006,11 @@ class UnifiedAuditController:
         except: pass
 
         for i in range(60):
-            curr = self.driver.current_url
+            try:
+                curr = self.driver.current_url
+            except Exception as e:
+                self.log_bcba(f"Browser window was closed or disconnected ({e}). Restarting driver...", "warning")
+                return self.setup_driver_and_login() # Recursively restart
 
             # --- MAINTENANCE CHECK ---
             if "maintenance.centralreach.com" in curr:
@@ -6163,8 +6167,14 @@ class UnifiedAuditController:
                             break # Success, break retry loop
                     except Exception as e:
                         self.log_bcba(f"Error parsing grid: {e}", "error")
-                        driver.close()
-                        driver.switch_to.window(driver.window_handles[0])
+                        try:
+                            driver.close()
+                            driver.switch_to.window(driver.window_handles[0])
+                        except Exception as cleanup_err:
+                            self.log_bcba("Browser connection completely lost. Re-initializing driver...", "warning")
+                            self.setup_driver_and_login()
+                            driver = self.driver
+                            
                         harvest_retry_count += 1
                         time.sleep(5)
 
@@ -6257,21 +6267,27 @@ class UnifiedAuditController:
                                 ensora_site = m_data.get('site', 'Unknown') if m_data else 'Unknown'
                                 if ensora_site not in target_locations:
                                     # We don't log every skip to avoid spam, just close and continue
-                                    driver.close()
-                                    driver.switch_to.window(driver.window_handles[0])
+                                    try:
+                                        driver.close()
+                                        driver.switch_to.window(driver.window_handles[0])
+                                    except: pass
                                     continue
 
                             payor_lower = entry_data['Payor'].lower()
                             if "ohio autism scholarship" in payor_lower or "scholarship" in payor_lower:
                                 self.log_bcba(f"Skipping {entry_id}: Scholarship Payor", "info")
-                                driver.close()
-                                driver.switch_to.window(driver.window_handles[0])
+                                try:
+                                    driver.close()
+                                    driver.switch_to.window(driver.window_handles[0])
+                                except: pass
                                 continue
 
                             if "educational" in raw_code_text.lower():
                                 self.log_bcba(f"Skipping {entry_id}: Educational Code", "info")
-                                driver.close()
-                                driver.switch_to.window(driver.window_handles[0])
+                                try:
+                                    driver.close()
+                                    driver.switch_to.window(driver.window_handles[0])
+                                except: pass
                                 continue
 
                         # Preview
@@ -7655,8 +7671,10 @@ def smart_scheduler():
     today_str = now.strftime("%Y-%m-%d")
     current_m = now.hour * 60 + now.minute
 
-    # Simple missed run logic for 00:05 daily
-    if current_m >= 5:
+    # Simple missed run logic for 22:30 daily
+    # 22:30 is 1350 minutes into the day.
+    target_time_minutes = 22 * 60 + 30
+    if current_m >= target_time_minutes:
         expected_date = today_str
     else:
         expected_date = (now - timedelta(days=1)).strftime("%Y-%m-%d")
@@ -7671,8 +7689,12 @@ def smart_scheduler():
         except:
             pass
 
-    if last_success_date != expected_date:
-        print(Fore.GREEN + f">>> [SCHEDULER] Missed run for {expected_date} detected on startup. Triggering IMMEDIATE audit...")
+    # For 22:30 runs, the run_key uses the expected_date and target_time
+    expected_run_key = f"{expected_date}_22:30"
+
+    if last_success_date != expected_run_key:
+        print(Fore.GREEN + f">>> [SCHEDULER] Missed run for {expected_run_key} detected on startup. Triggering IMMEDIATE audit...")
+        controller.is_early_run = True
         threading.Thread(target=controller.start_full_concurrent_audit, kwargs={'is_scheduled': True}).start()
         # Sleep to allow the audit to start and lock before entering loop
         time.sleep(10)
@@ -7681,12 +7703,9 @@ def smart_scheduler():
         now = datetime.now()
         today_str = now.strftime("%Y-%m-%d")
         current_t = now.strftime("%H:%M")
-        weekday = now.weekday() # 0 = Mon, ..., 2 = Wed, 5 = Sat
 
-        # Default target is 00:05, but on Wed (2) and Sat (5), we run at 22:30
-        target_time = "00:05"
-        if weekday in [2, 5]:
-            target_time = "22:30"
+        # Target is 22:30 every day
+        target_time = "22:30"
 
         if current_t == target_time:
             if os.path.exists(last_run_file):
