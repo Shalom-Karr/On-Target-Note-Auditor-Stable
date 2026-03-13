@@ -5688,19 +5688,54 @@ class UnifiedAuditController:
                 if csv_path:
                     self.log_rbt(f"Phase 1: Using provided CSV {os.path.basename(csv_path)}", "success")
 
-            # 3. BCBA AUDIT (Using Shared Driver)
+            # 3. SCHEDULING EXPORT (Using Shared Driver)
+            if run_scheduling and not scheduling_csv:
+                self.current_phase = "IDLE"
+                self.log_bcba("Phase 2: Scheduling Data Export", "info")
+                if not self.driver:
+                    self.setup_driver_and_login()
+                else:
+                    try:
+                        self.driver.refresh()
+                        time.sleep(5)
+                    except:
+                        self.log_rbt("[SCHEDULING] Driver unresponsive. Re-launching...", "warning")
+                        self.setup_driver_and_login()
+                scheduling_csv = self.run_scheduling_export()
+
+            # 4. CONCURRENT BCBA & SCHEDULING AUDIT
+            scheduling_thread = None
+            if run_scheduling:
+                if scheduling_csv:
+                    self.log_bcba("Phase 3: Scheduling Audit (Concurrent)", "info")
+                    def scheduling_task():
+                        try:
+                            self.process_scheduling_file(scheduling_csv, target_locations=scheduling_locations)
+                            self.log_rbt("[SCHEDULING] Processing complete. Generating Report...", "info")
+                            total = len(self.scheduling_history)
+                            missing = sum(1 for x in self.scheduling_history if x.get('extracted', {}).get('CAT_Status') == 'NOTE MISSING')
+                            found = sum(1 for x in self.scheduling_history if x.get('extracted', {}).get('CAT_Status') == 'NOTE FOUND')
+                            self.log_rbt(f"[SUMMARY] Total: {total} | Note Found: {found} | Note Missing: {missing}", "warning")
+                            self._save_scheduling_report()
+                            self.log_rbt("[SCHEDULING] Audit Complete.", "success")
+                        except Exception as e:
+                            self.log_rbt(f"[SCHEDULING] Error: {e}", "error")
+                            
+                    scheduling_thread = threading.Thread(target=scheduling_task)
+                    scheduling_thread.start()
+                else:
+                    self.log_rbt("[SCHEDULING] Export Failed. Skipping Scheduling Audit.", "error")
+
             if run_bcba:
                 self.current_phase = "BCBA"
-                self.log_bcba("Phase 2: BCBA Audit Loop", "info")
+                self.log_bcba("Phase 3: BCBA Audit Loop", "info")
                 if not self.driver:
                     self.setup_driver_and_login()
                 self.run_bcba_audit_loop()
 
-            # 4. SCHEDULING AUDIT (Using Shared Driver)
-            if run_scheduling:
-                self.current_phase = "SCHEDULING"
-                self.log_bcba("Phase 3: Scheduling Audit", "info")
-                self.start_scheduling_audit(target_locations=scheduling_locations, csv_path=scheduling_csv)
+            # Wait for Scheduling to finish before moving to RBT
+            if scheduling_thread:
+                scheduling_thread.join()
 
             # 5. RBT AUDIT (Sequential - Blocks until done)
             if run_rbt:
