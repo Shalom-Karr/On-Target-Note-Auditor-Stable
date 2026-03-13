@@ -6135,11 +6135,16 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-
-            if os.path.exists("update.bat"):
-                print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("update.bat")
+            if os.name == 'nt':
+                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+                if os.path.exists("update.bat"):
+                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
+                    os.system("update.bat")
+            else:
+                os.system("pkill -f cloudflared")
+                if os.path.exists("update.sh"):
+                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
+                    os.system("bash update.sh")
 
             time.sleep(2)
 
@@ -6153,8 +6158,6 @@ class UnifiedAuditController:
                 
                 # Wait a moment for it to spawn, then kill this process and window
                 time.sleep(2)
-                pid = os.getpid()
-                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
                 os._exit(0)
             else:
                 os.execl(sys.executable, sys.executable, *sys.argv)
@@ -7550,11 +7553,16 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-
-            if os.path.exists("update.bat"):
-                print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("update.bat")
+            if os.name == 'nt':
+                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+                if os.path.exists("update.bat"):
+                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
+                    os.system("update.bat")
+            else:
+                os.system("pkill -f cloudflared")
+                if os.path.exists("update.sh"):
+                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
+                    os.system("bash update.sh")
 
             time.sleep(2)
 
@@ -7568,8 +7576,6 @@ class UnifiedAuditController:
                 
                 # Wait a moment for it to spawn, then kill this process and window
                 time.sleep(2)
-                pid = os.getpid()
-                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
                 os._exit(0)
             else:
                 os.execl(sys.executable, sys.executable, *sys.argv)
@@ -7600,11 +7606,16 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-
-            if os.path.exists("update.bat"):
-                print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("update.bat")
+            if os.name == 'nt':
+                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+                if os.path.exists("update.bat"):
+                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
+                    os.system("update.bat")
+            else:
+                os.system("pkill -f cloudflared")
+                if os.path.exists("update.sh"):
+                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
+                    os.system("bash update.sh")
 
             time.sleep(2)
 
@@ -7618,8 +7629,6 @@ class UnifiedAuditController:
                 
                 # Wait a moment for it to spawn, then kill this process and window
                 time.sleep(2)
-                pid = os.getpid()
-                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
                 os._exit(0)
             else:
                 os.execl(sys.executable, sys.executable, *sys.argv)
@@ -7658,11 +7667,16 @@ class UnifiedAuditController:
 
             # --- DAILY RESTART SEQUENCE ---
             print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-
-            if os.path.exists("update.bat"):
-                print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                os.system("update.bat")
+            if os.name == 'nt':
+                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+                if os.path.exists("update.bat"):
+                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
+                    os.system("update.bat")
+            else:
+                os.system("pkill -f cloudflared")
+                if os.path.exists("update.sh"):
+                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
+                    os.system("bash update.sh")
 
             time.sleep(2)
 
@@ -7676,8 +7690,6 @@ class UnifiedAuditController:
                 
                 # Wait a moment for it to spawn, then kill this process and window
                 time.sleep(2)
-                pid = os.getpid()
-                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
                 os._exit(0)
             else:
                 os.execl(sys.executable, sys.executable, *sys.argv)
@@ -8135,8 +8147,6 @@ def smart_scheduler():
                 time.sleep(2)
                 
                 # This explicitly kills the current console window host
-                pid = os.getpid()
-                subprocess.Popen(f'taskkill /F /PID {pid} /T', shell=True)
                 os._exit(0)
             else:
                 # Linux rollover
