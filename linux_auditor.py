@@ -2218,7 +2218,53 @@ def send_provider_email(provider_id, provider_name, client_name, issue_type, det
                 msg['Cc'] = ", ".join(clean_ccs)
                 recipients.extend(clean_ccs)
 
-        msg['Subject'] = f"Action Required: {issue_type} - {client_name}"
+        # Format Client Name First Last
+        formatted_client_name = client_name
+        if "," in client_name:
+            parts = client_name.split(",")
+            if len(parts) >= 2:
+                formatted_client_name = f"{parts[1].strip()} {parts[0].strip()}"
+
+        # Construct the dynamic subject.
+        extracted_date = ""
+        extracted_time = ""
+        
+        try:
+            # Match date
+            date_match = re.search(r'on\s+(?:<b>)?(\d{1,2}/\d{1,2}/\d{2,4})(?:</b>)?', details_msg)
+            if date_match:
+                extracted_date = date_match.group(1)
+            
+            # Match time (e.g. "04:00 PM - 06:00 PM")
+            time_match = re.search(r'\(\s*(\d{1,2}:\d{2}\s*[AP]M\s*-\s*\d{1,2}:\d{2}\s*[AP]M)\s*\)', details_msg)
+            if time_match:
+                extracted_time = time_match.group(1)
+            elif "Time:" in details_msg: # Fallback for HTML summary box
+                time_match2 = re.search(r'<b>Time:</b>\s*([^<]+)</p>', details_msg)
+                if time_match2:
+                    extracted_time = time_match2.group(1).strip()
+        except: pass
+
+        # Build dynamic subject string
+        subject_suffix = ""
+        if extracted_date:
+            subject_suffix += f" on {extracted_date}"
+        if extracted_time:
+            subject_suffix += f" ({extracted_time})"
+
+        # Fallback to general terms if parsing fails
+        if issue_type == "Missing Note":
+            subject = f"ACTION REQUIRED: Missing Session Note for {formatted_client_name}{subject_suffix}"
+        elif issue_type == "Time Mismatch":
+            subject = f"ACTION REQUIRED: Time Discrepancy for {formatted_client_name}{subject_suffix}"
+        elif "Compliance Flag" in issue_type:
+            subject = f"Compliance Notice: Audit Flag for {formatted_client_name}{subject_suffix}"
+        elif "Date Mismatch Detected" in issue_type:
+            subject = f"ACTION REQUIRED: Date Discrepancy for {formatted_client_name}{subject_suffix}"
+        else:
+            subject = f"Compliance Notice: {issue_type} for {formatted_client_name}{subject_suffix}"
+
+        msg['Subject'] = subject
 
         # Professional Body
         first_name = provider_name.split(' ')[0]
@@ -2328,12 +2374,21 @@ def send_daily_reports(report_date):
                 ccs = msg_obj.get_all('Cc', [])
 
                 recipients = []
+                has_placeholder = False
+                placeholder_id = None
+                
                 for header in tos + ccs:
                     if header:
                         # Extract addresses, splitting by comma
                         parts = header.split(',')
                         for p in parts:
                             clean = p.strip()
+                            if 'MISSING_EMAIL_FOR_ID_' in clean:
+                                has_placeholder = True
+                                try:
+                                    placeholder_id = clean.split('MISSING_EMAIL_FOR_ID_')[1].split('@')[0]
+                                except: pass
+                            
                             if '@' in clean:
                                 # Quick extract <email> if formatted as Name <email>
                                 match = re.search(r'<([^>]+)>', clean)
@@ -2341,6 +2396,20 @@ def send_daily_reports(report_date):
                                     recipients.append(match.group(1))
                                 else:
                                     recipients.append(clean)
+
+                # If placeholder found, try to look up real email now
+                if has_placeholder and placeholder_id:
+                    real_email = PROVIDER_EMAILS.get(str(placeholder_id))
+                    if real_email:
+                        print(f">>> [RETRY] Found real email for {placeholder_id}: {real_email}. Updating placeholder...")
+                        # Replace placeholder in recipient list
+                        recipients = [r for r in recipients if 'MISSING_EMAIL_FOR_ID_' not in r]
+                        recipients.append(real_email)
+                        # Replace placeholder in the raw content as well
+                        email_content = email_content.replace(f"MISSING_EMAIL_FOR_ID_{placeholder_id}@ontargetaba.com", real_email)
+                    else:
+                        # Still missing, skip this one
+                        continue
 
                 if not recipients:
                     continue
