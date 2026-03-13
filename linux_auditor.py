@@ -8095,13 +8095,27 @@ def start_tunnel_and_notify():
     """
     def run_tunnel():
         notified_chat = False
+
+        # Write tunnel credentials from env var if available
+        creds_json = os.environ.get("CLOUDFLARED_CREDENTIALS", "")
+        creds_dir = os.path.expanduser("~/.cloudflared")
+        creds_file = os.path.join(creds_dir, "19d36630-d82c-4bdd-b13f-9307e8ba8100.json")
+        if creds_json:
+            os.makedirs(creds_dir, exist_ok=True)
+            with open(creds_file, "w") as f:
+                f.write(creds_json)
+            print(Fore.GREEN + ">>> Tunnel credentials written from CLOUDFLARED_CREDENTIALS env var.")
+        elif not os.path.exists(creds_file):
+            print(Fore.RED + ">>> WARNING: No tunnel credentials found. Set CLOUDFLARED_CREDENTIALS env var.")
+
         while True:
             try:
                 print(Fore.MAGENTA + ">>> STARTING PERMANENT CLOUDFLARE TUNNEL...")
 
                 # Point to the local config.yml we created
                 cf_bin = "cloudflared" if os.name != 'nt' else r".\cloudflared.exe"
-                cmd = f"{cf_bin} tunnel --config .\config.yml run audit-bot"
+                config_file = "linux_config.yml" if os.name != 'nt' else "config.yml"
+                cmd = f"{cf_bin} tunnel --config ./{config_file} run audit-bot"
 
                 process = subprocess.Popen(
                     cmd,
