@@ -4198,7 +4198,7 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                     progress_counter.value += 1
 
             except Exception as e:
-                w_log(f"Row Error: {e}", "error")
+                w_log(f"Row Error on ID {res.get('Id', 'Unknown')}: {e}", "error")
                 try: driver.get("https://secure.datafinch.com")
                 except: initialize_driver()
 
