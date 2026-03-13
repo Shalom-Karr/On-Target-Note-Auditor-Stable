@@ -5750,6 +5750,14 @@ class UnifiedAuditController:
                     self.setup_driver_and_login()
                 self.run_bcba_audit_loop()
 
+            # Clean up shared driver immediately after BCBA/Exports are done
+            if self.driver:
+                try:
+                    self.log_bcba("Closing CentralReach driver...", "info")
+                    self.driver.quit()
+                    self.driver = None
+                except: pass
+
             # Wait for background tasks to finish
             if bg_thread:
                 bg_thread.join()
@@ -7038,6 +7046,14 @@ class UnifiedAuditController:
 
         if not self.driver: self.setup_driver_and_login()
         self.run_bcba_audit_loop(target_locations=target_locations)
+        
+        # Clean up shared driver immediately after BCBA audit is done
+        if self.driver:
+            try:
+                self.log_bcba("Closing CentralReach driver...", "info")
+                self.driver.quit()
+                self.driver = None
+            except: pass
 
     def start_rbt_only(self, target_locations=None):
         if target_locations is None: target_locations = []
@@ -7139,6 +7155,14 @@ class UnifiedAuditController:
 
                 # Export
                 csv_path = self.run_scheduling_export()
+                
+                # Clean up shared driver immediately after export is done
+                if self.driver:
+                    try:
+                        self.log_rbt("Closing CentralReach driver...", "info")
+                        self.driver.quit()
+                        self.driver = None
+                    except: pass
             else:
                 self.log_rbt(f"[SCHEDULING] Using provided CSV: {os.path.basename(csv_path)}", "success")
 
