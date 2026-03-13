@@ -64,6 +64,23 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 os.environ['CURL_CA_BUNDLE'] = ''
 os.environ['PYTHONHTTPSVERIFY'] = '0'
 
+GLOBAL_LOG_BUFFER = [] # Unified log storage
+
+def global_log(msg, log_type="info"):
+    print(msg)
+    try:
+        clean_msg = re.sub(r'\x1b\[[0-9;]*m', '', msg)
+        timestamp = datetime.now().strftime('%H:%M:%S')
+        log_entry = {'time': timestamp, 'msg': clean_msg, 'type': log_type}
+        
+        # Check if controller exists, otherwise use buffer
+        if 'controller' in globals() and controller is not None:
+            controller.full_log_history.append(log_entry)
+        else:
+            GLOBAL_LOG_BUFFER.append(log_entry)
+    except Exception as e:
+        pass
+
 # ==========================================
 # PATH & FOLDER CONFIGURATION
 # ==========================================
@@ -132,10 +149,10 @@ if os.path.exists(ENV_FILE):
     try:
         with open(ENV_FILE, 'r') as f: env_config = json.load(f)
         if multiprocessing.current_process().name == 'MainProcess':
-            print(Fore.GREEN + f">>> Loaded credentials from {ENV_FILE}")
+            global_log(Fore.GREEN + f">>> Loaded credentials from {ENV_FILE}")
     except Exception as e:
         if multiprocessing.current_process().name == 'MainProcess':
-            print(Fore.RED + f">>> Error loading env.json: {e}")
+            global_log(Fore.RED + f">>> Error loading env.json: {e}", "error")
 
 # CREDENTIALS & KEYS
 CR_USER = env_config.get("CR_USER", "")
@@ -210,6 +227,21 @@ app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=30)
 # ==========================================
 # SHARED HELPERS
 # ==========================================
+def global_log(msg, log_type="info"):
+    print(msg)
+    try:
+        clean_msg = re.sub(r'\x1b\[[0-9;]*m', '', msg)
+        timestamp = datetime.now().strftime('%H:%M:%S')
+        log_entry = {'time': timestamp, 'msg': clean_msg, 'type': log_type}
+        
+        # Check if controller exists, otherwise use buffer
+        if 'controller' in globals() and controller is not None:
+            controller.full_log_history.append(log_entry)
+        else:
+            GLOBAL_LOG_BUFFER.append(log_entry)
+    except Exception as e:
+        pass
+
 def background_email_sender():
     """Consumes email tasks from PENDING_EMAIL_QUEUE and sends them sequentially."""
     print(Fore.GREEN + ">>> [EMAIL] Background Email Worker Started.")
@@ -329,8 +361,8 @@ def load_system_data():
     if os.path.exists(USERS_FILE):
         try:
             with open(USERS_FILE, 'r') as f: USERS = json.load(f)
-            print(Fore.GREEN + f">>> Loaded {len(USERS)} users from users.json")
-        except Exception as e: print(Fore.RED + f">>> Error loading users.json: {e}")
+            global_log(Fore.GREEN + f">>> Loaded {len(USERS)} users from users.json")
+        except Exception as e: global_log(Fore.RED + f">>> Error loading users.json: {e}", "error")
 
     # Generate Session Key
     NEW_KEY = ''.join(secrets.choice(string.ascii_letters + string.digits) for i in range(30))
@@ -366,7 +398,7 @@ def load_system_data():
 
 def browser_watchdog():
     """Monitors Chrome processes and kills 'ota-main' instances that are idle/stuck for > 10 minutes."""
-    print(Fore.GREEN + ">>> [WATCHDOG] Browser Monitor Started (10m Idle Kill).")
+    global_log(Fore.GREEN + ">>> [WATCHDOG] Browser Monitor Started (10m Idle Kill).")
     process_stats = {} # pid -> {'cpu_time': float, 'idle_minutes': int}
 
     while True:
@@ -982,6 +1014,20 @@ def api_start_all():
         print(f">>> [API] Request Parsing Error: {e}")
         data = {}
 
+    # Handle Custom BCBA IDs
+    bcba_ids_raw = data.get('bcba_ids', '')
+    if bcba_ids_raw and str(bcba_ids_raw).strip():
+        try:
+            ids = [x.strip() for x in re.split(r'[,\s\n]+', str(bcba_ids_raw)) if x.strip()]
+            ids = [x.replace("billing-grid-row-", "").strip() for x in ids if x.strip().isdigit()]
+            ids = list(set(ids))
+            if ids:
+                q_path = os.path.join(BCBA_FOLDER, "audit_queue.json")
+                with open(q_path, 'w') as qf: json.dump(ids, qf)
+                print(Fore.GREEN + f">>> [API] Saved {len(ids)} custom BCBA IDs to queue.")
+        except Exception as e:
+            print(f">>> [API] Error parsing custom BCBA IDs: {e}")
+
     rbt_locations = data.get('rbt_locations', data.get('locations', []))
     if isinstance(rbt_locations, str):
         try:
@@ -1168,9 +1214,16 @@ def index():
                     <div class="modal-section-title">
                         <span>BCBA Audit</span>
                     </div>
-                    <div class="checkbox-grid">
+                    <div class="checkbox-grid" style="margin-bottom: 10px;">
                         <label><input type="checkbox" id="run-bcba" checked> Enable BCBA Audit</label>
                     </div>
+                    
+                    <div style="font-size: 0.8rem; color: #94a3b8; margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;">
+                        <span>Paste Billing IDs (one per line) to skip harvesting:</span>
+                        <input type="file" id="bcba-file-upload" accept=".txt,.csv" style="display: none;" onchange="handleBcbaFileUpload(event)">
+                        <button class="btn-all" onclick="document.getElementById('bcba-file-upload').click()" style="background: transparent; border: 1px solid #3b82f6; color: #3b82f6; font-size: 0.65rem; height: 22px; padding: 0 8px;">Upload File</button>
+                    </div>
+                    <textarea id="bcba-ids-input" rows="4" style="width: 100%; background: #0b0f1a; border: 1px solid #334155; color: white; border-radius: 4px; padding: 8px; font-family: monospace; box-sizing: border-box;" placeholder="e.g. 4726167&#10;4726168"></textarea>
                 </div>
 
                 <div class="modal-section">
@@ -1214,6 +1267,19 @@ def index():
             let uploadedFileContent = null; // New: Store the raw CSV text
             let uploadedFileName = null;    // New: Store the file name
 
+            async function handleBcbaFileUpload(event) {
+                const file = event.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const text = e.target.result;
+                    // Split by whitespace or commas
+                    const cleaned = text.split(/[\\s,]+/).map(s => s.trim()).filter(s => s.length > 0).join(`\\n`);
+                    document.getElementById('bcba-ids-input').value = cleaned;
+                };
+                reader.readAsText(file);
+            }
+
             function openModal() { document.getElementById('customRunModal').style.display = 'flex'; }
             function closeModal() { document.getElementById('customRunModal').style.display = 'none'; }
             
@@ -1229,7 +1295,8 @@ def index():
                 reader.onload = function(e) {
                     const text = e.target.result;
                     uploadedFileContent = text; // Save the raw text to send in JSON
-                    const lines = text.split('\\n');
+                    // Split by actual newline characters only
+                    const lines = text.split(/[\\r\\n]+/);
                     if (lines.length > 0) {
                         const headers = lines[0].toLowerCase().split(',');
                         
@@ -1282,6 +1349,7 @@ def index():
                 const schedLocs = Array.from(document.querySelectorAll('.sched-cb:checked')).map(cb => cb.value);
                 const runBcba = document.getElementById('run-bcba').checked;
                 const fileInput = document.getElementById('custom-csv');
+                const bcbaIds = document.getElementById('bcba-ids-input').value;
 
                 closeModal();
 
@@ -1294,6 +1362,7 @@ def index():
                 formData.append('rbt_locations', JSON.stringify(rbtLocs));
                 formData.append('scheduling_locations', JSON.stringify(schedLocs));
                 formData.append('run_bcba', runBcba.toString());
+                formData.append('bcba_ids', bcbaIds);
 
                 fetch('/api/start_all', {
                     method: 'POST',
@@ -1916,6 +1985,27 @@ def reprocess_rbt():
     # Process
     threading.Thread(target=controller.reprocess_existing_report, args=(path,)).start()
     return jsonify({"msg": "Reprocessing started for Missing/High Risk items..."})
+
+@app.route('/api/system-status')
+def system_status():
+    return "ONLINE"
+
+@app.route('/api/get_status')
+def api_get_status():
+    status = {
+        "is_auditing": controller.is_auditing if controller else False,
+        "last_run_date": getattr(controller, 'audit_date', None) if controller else None
+    }
+    # Fallback to file if controller doesn't have it loaded yet
+    if not status["last_run_date"]:
+        last_run_file = os.path.join(BASE_FOLDER, "scheduler_last_run.json")
+        if os.path.exists(last_run_file):
+            try:
+                with open(last_run_file, 'r') as f:
+                    data = json.load(f)
+                    status["last_run_date"] = data.get('last_success_date')
+            except: pass
+    return jsonify(status)
 
 @app.route('/api/resources')
 def get_resources():
@@ -4635,7 +4725,7 @@ class UnifiedAuditController:
         self.bcba_history = []
         self.rbt_history = []
         self.scheduling_history = []
-        self.full_log_history = [] # Consolidated log entries for the UI dashboard
+        self.full_log_history = [] + GLOBAL_LOG_BUFFER # Consolidated log entries for the UI dashboard
         self.driver = None # Shared Selenium Driver instance
         self.driver_lock = threading.Lock() # Lock for shared driver operations
         self.is_early_run = False
@@ -4763,7 +4853,7 @@ class UnifiedAuditController:
                                     if 'Note_Text' in ex: self.bcba_history.append(item) # BCBA has Note_Text
                                     else: self.rbt_history.append(item) # RBT default
                     else:
-                        print(f">>> [SESSION] Day rolled over from {self.last_run_date}. Clearing history cache.")
+                        global_log(f">>> [SESSION] Day rolled over from {self.last_run_date}. Clearing history cache.")
                         self.bcba_history = []
                         self.rbt_history = []
                         self.scheduling_history = []
@@ -7989,7 +8079,7 @@ else:
 def smart_scheduler():
     last_run_file = os.path.join(BASE_FOLDER, "scheduler_last_run.json")
 
-    print(Fore.CYAN + f">>> [SCHEDULER] Active. Waiting for schedule.")
+    global_log(Fore.CYAN + f">>> [SCHEDULER] Active. Waiting for schedule.")
 
     while True:
         try:
@@ -8024,7 +8114,7 @@ def smart_scheduler():
             except: pass
 
         if last_success_date != logical_date:
-            print(Fore.GREEN + f">>> [SCHEDULER] Missed or pending run for {logical_date} detected. Triggering IMMEDIATE audit...")
+            global_log(Fore.GREEN + f">>> [SCHEDULER] Missed or pending run for {logical_date} detected. Triggering IMMEDIATE audit...")
             
             # Start the run
             threading.Thread(target=controller.start_full_concurrent_audit, kwargs={'is_scheduled': True}).start()
@@ -8041,7 +8131,7 @@ def smart_scheduler():
             except: pass
             
             # --- AUTO-RESTART LOGIC ---
-            print(Fore.MAGENTA + f">>> [SCHEDULER] Audit for {logical_date} completed. Restarting application for fresh session...")
+            global_log(Fore.MAGENTA + f">>> [SCHEDULER] Audit for {logical_date} completed. Restarting application for fresh session...")
             time.sleep(5)
             
             if os.name == 'nt':
@@ -8074,8 +8164,8 @@ def smart_scheduler():
             sleep_seconds = (target_dt - now).total_seconds()
             hours_left = int(sleep_seconds // 3600)
             mins_left = int((sleep_seconds % 3600) // 60)
-            print(Fore.CYAN + f">>> [SCHEDULER] Audit for {logical_date} already completed. Sleeping for {hours_left}h {mins_left}m until {target_dt.strftime('%m/%d %I:%M %p')}.")
-            
+            global_log(Fore.CYAN + f">>> [SCHEDULER] Audit for {logical_date} already completed. Sleeping for {hours_left}h {mins_left}m until {target_dt.strftime('%m/%d %I:%M %p')}.")
+
             # Sleep in chunks to allow graceful interruption
             chunk_size = 600 # 10 minutes
             while sleep_seconds > 0:
@@ -8084,7 +8174,8 @@ def smart_scheduler():
                 if sleep_seconds > 0:
                     hl = int(sleep_seconds // 3600)
                     ml = int((sleep_seconds % 3600) // 60)
-                    print(Fore.CYAN + f">>> [SCHEDULER] Time until next audit: {hl}h {ml}m...")
+                    global_log(Fore.CYAN + f">>> [SCHEDULER] Time until next audit: {hl}h {ml}m...")
+
 def start_tunnel_and_notify():
     """
     Launches the Permanent Cloudflare Tunnel (audit-bot) and notifies Chat.
@@ -8096,7 +8187,7 @@ def start_tunnel_and_notify():
         global notified_chat
         while True:
             try:
-                print(Fore.MAGENTA + ">>> STARTING PERMANENT CLOUDFLARE TUNNEL...")
+                global_log(Fore.MAGENTA + ">>> STARTING PERMANENT CLOUDFLARE TUNNEL...")
 
                 # Point to the local config.yml we created
                 cf_bin = "cloudflared" if os.name != 'nt' else r".\cloudflared.exe"
@@ -8117,7 +8208,7 @@ def start_tunnel_and_notify():
                 public_url = "https://audit.ontargetnotes.com"
                 secure_url = f"{public_url}?key={ACCESS_KEY}"
 
-                print(Fore.MAGENTA + f">>> 🟢 PERMANENT TUNNEL ACTIVE: {public_url}")
+                global_log(Fore.MAGENTA + f">>> 🟢 PERMANENT TUNNEL ACTIVE: {public_url}")
 
                 if GOOGLE_CHAT_WEBHOOK and not notified_chat:
                     payload = {
@@ -8152,13 +8243,13 @@ def start_tunnel_and_notify():
                         # Filter out noisy "window closed" / "stream canceled" errors
                         skip_keywords = ["canceled by remote", "context canceled", "no recent network activity", "timeout"]
                         if not any(k in line.lower() for k in skip_keywords):
-                            print(Fore.RED + f"[Tunnel] {line.strip()}")
+                            global_log(Fore.RED + f"[Tunnel] {line.strip()}", "error")
 
                 process.wait()
-                print(Fore.RED + ">>> Tunnel Process Exited! Restarting in 5s...")
+                global_log(Fore.RED + ">>> Tunnel Process Exited! Restarting in 5s...", "error")
 
             except Exception as e:
-                print(Fore.RED + f"TUNNEL ERROR: {e}")
+                global_log(Fore.RED + f"TUNNEL ERROR: {e}", "error")
 
             time.sleep(5)
 
@@ -8167,12 +8258,12 @@ def start_tunnel_and_notify():
 if __name__ == "__main__":
     multiprocessing.freeze_support()
     load_system_data() # Generate Keys & Load Users
-    print(Fore.CYAN + "="*50)
-    print(Fore.CYAN + "      OTA AUDIT COMMAND CENTER INITIALIZING")
-    print(Fore.CYAN + "="*50)
+    global_log(Fore.CYAN + "="*50)
+    global_log(Fore.CYAN + "      OTA AUDIT COMMAND CENTER INITIALIZING")
+    global_log(Fore.CYAN + "="*50)
 
     # Pre-install Driver to avoid concurrent download errors in workers
-    print(Fore.YELLOW + ">>> Validating Chromedriver...")
+    global_log(Fore.YELLOW + ">>> Validating Chromedriver...")
     try:
         # Install and COPY to local path to update the fallback
         installed_path = ChromeDriverManager().install()
@@ -8181,24 +8272,24 @@ if __name__ == "__main__":
 
         # Determine if we need to copy (compare paths or just copy)
         if os.path.abspath(installed_path) != os.path.abspath(local_path):
-            print(Fore.YELLOW + f">>> Updating local fallback driver at {local_path}...")
+            global_log(Fore.YELLOW + f">>> Updating local fallback driver at {local_path}...")
             try:
                 shutil.copy2(installed_path, local_path)
                 DRIVER_PATH = local_path # Update global reference for this process
                 try: shutil.copy2(installed_path, backup_path)
                 except: pass
             except Exception as copy_e:
-                print(Fore.RED + f">>> Could not copy driver (might be in use): {copy_e}")
+                global_log(Fore.RED + f">>> Could not copy driver (might be in use): {copy_e}", "error")
                 # Try to copy to backup instead
                 try:
-                    print(Fore.YELLOW + f">>> Attempting to update backup driver at {backup_path}...")
+                    global_log(Fore.YELLOW + f">>> Attempting to update backup driver at {backup_path}...")
                     shutil.copy2(installed_path, backup_path)
                     DRIVER_PATH = backup_path
-                    print(Fore.GREEN + ">>> Using backup driver path for this session.")
+                    global_log(Fore.GREEN + ">>> Using backup driver path for this session.")
                 except:
-                    print(Fore.RED + ">>> Backup driver also locked. Proceeding with existing drivers.")
+                    global_log(Fore.RED + ">>> Backup driver also locked. Proceeding with existing drivers.", "error")
 
-        print(Fore.GREEN + f">>> Driver Ready: {installed_path}")
+        global_log(Fore.GREEN + f">>> Driver Ready: {installed_path}")
 
         # --- CLEAN UP OLD DRIVER CACHES ---
         try:
@@ -8214,14 +8305,14 @@ if __name__ == "__main__":
                     if os.path.isdir(item_path) and item != current_version:
                         try:
                             shutil.rmtree(item_path)
-                            print(Fore.YELLOW + f">>> Cleaned up old cached ChromeDriver version: {item}")
+                            global_log(Fore.YELLOW + f">>> Cleaned up old cached ChromeDriver version: {item}")
                         except Exception as e:
-                            print(Fore.RED + f">>> Could not delete old cache {item}: {e}")
+                            global_log(Fore.RED + f">>> Could not delete old cache {item}: {e}", "error")
         except Exception as e:
             pass # Silent fail for cleanup errors
 
     except Exception as e:
-        print(Fore.RED + f">>> Driver Update Failed: {e}. Using fallback: {DRIVER_PATH}")
+        global_log(Fore.RED + f">>> Driver Update Failed: {e}. Using fallback: {DRIVER_PATH}", "error")
 
     # (DB Init Removed)
 
@@ -8237,13 +8328,13 @@ if __name__ == "__main__":
     # V1 Feature: Explicit "Start" Argument Handling
     if "--test" in sys.argv:
         TEST_MODE = True
-        print(Fore.YELLOW + ">>> [TEST MODE] ENABLED. Notifications disabled. Reports redirected to " + TEST_EMAIL)
+        global_log(Fore.YELLOW + ">>> [TEST MODE] ENABLED. Notifications disabled. Reports redirected to " + TEST_EMAIL)
 
     if "--auto" in sys.argv:
-        print(Fore.GREEN + ">>> [AUTO-START] Triggering immediate audit sequence...")
+        global_log(Fore.GREEN + ">>> [AUTO-START] Triggering immediate audit sequence...")
         threading.Thread(target=controller.start_full_concurrent_audit).start()
 
     from waitress import serve
-    print(Fore.GREEN + f">>> PRODUCTION SERVER ONLINE")
-    print(Fore.GREEN + f">>> LOCAL ACCESS: http://localhost:8000")
+    global_log(Fore.GREEN + f">>> PRODUCTION SERVER ONLINE")
+    global_log(Fore.GREEN + f">>> LOCAL ACCESS: http://localhost:8000")
     serve(app, host='0.0.0.0', port=8000, threads=12)

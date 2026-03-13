@@ -80,28 +80,14 @@
         .nav-tabs { display: flex; gap: 10px; margin-left: 20px; }
         .nav-btn { background: transparent; border: none; color: var(--text-muted); font-weight: 600; font-size: 0.8rem; cursor: pointer; padding: 10px 15px; border-bottom: 2px solid transparent; transition: all 0.2s; }
         .nav-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
-        
         .main-content { 
-            display: grid; 
-            grid-template-columns: 320px 1fr; 
-            gap: 0; 
-            overflow: hidden; 
-            transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+            flex: 1; 
+            display: flex;
+            flex-direction: column;
+            gap: 0;
+            overflow: hidden;
         }
-        .main-content.sidebar-hidden { grid-template-columns: 0px 1fr; }
-        
-        .sidebar { 
-            background: rgba(11, 15, 26, 0.6); 
-            padding: 20px; 
-            overflow-y: auto; 
-            display: flex; 
-            flex-direction: column; 
-            gap: 20px; 
-            border-right: 1px solid var(--border);
-            transition: opacity 0.3s, transform 0.3s;
-        }
-        .main-content.sidebar-hidden .sidebar { opacity: 0; transform: translateX(-100%); pointer-events: none; }
-        
+
         /* HEADER STATS */
         .header-stats { display: flex; align-items: center; gap: 25px; margin-left: auto; margin-right: 25px; }
         .h-stat { display: flex; flex-direction: column; align-items: flex-end; }
@@ -246,35 +232,8 @@
         </div>
 
         <div class="main-content" id="mainLayout">
-            <div class="sidebar" id="sidebar">
-                <div class="control-group">
-                    <h3>Command</h3>
-                    <button class="btn btn-primary" onclick="startAudit()" id="btnStart">⚡ Start Auto-Audit</button>
-                    
-                    <div style="margin-top: 15px; border-top: 1px solid var(--border); padding-top: 15px;">
-                        <h3 style="margin-top:0;">Upload Queue</h3>
-                        <div class="drop-zone" onclick="document.getElementById('idFile').click()">
-                            <div style="font-size: 0.75rem; color: var(--text-muted);">Drop TXT/XLSX IDs</div>
-                            <input type="file" id="idFile" accept=".txt,.xlsx" style="display:none" onchange="uploadIds(this.files[0])">
-                        </div>
-                        
-                        <div style="margin-top: 10px;">
-                            <textarea id="manualIds" placeholder="Or paste IDs here..." style="width:100%; height:60px; background:rgba(0,0,0,0.2); border:1px solid var(--border); color:#ccc; font-size:0.75rem; padding:5px; border-radius:4px; box-sizing:border-box;"></textarea>
-                            <button class="btn btn-secondary" onclick="submitManualIds()" style="margin-top:5px; font-size:0.7rem; padding:4px;">Submit Pasted IDs</button>
-                        </div>
-                    </div>
-
-                    <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 10px;">
-                        Harvester Mode: Active<br>
-                        AI: Gemini-Flash<br>
-                        Report: Auto-Email
-                    </div>
-                </div>
-            </div>
-
             <div class="results-area">
-                <div id="botTicker" class="bot-ticker d-none">
-                    <div class="bot-dot"></div>
+                <div id="botTicker" class="bot-ticker d-none">                    <div class="bot-dot"></div>
                     <span id="tickerText">Initializing bot workers...</span>
                 </div>
                 
@@ -315,10 +274,14 @@
             </div>
         </div>
 
-        <div class="terminal-wrapper">
-            <div class="terminal-header" onclick="toggleTerminal()">
-                <span>System Logs</span>
-                <span id="termToggle">[-]</span>
+        <div class="terminal-wrapper" id="terminalWrapper" style="height: 200px;">
+            <div class="resizer" id="termResizer" style="height: 6px; background: var(--border); cursor: ns-resize; border-top: 1px solid rgba(255,255,255,0.1);"></div>
+            <div class="terminal-header">
+                <span onclick="toggleTerminal()" style="flex:1;">System Logs</span>
+                <div>
+                    <span id="termToggle" onclick="toggleTerminal()" style="cursor: pointer; margin-right: 15px;">[-]</span>
+                    <span onclick="hideTerminal()" style="cursor: pointer; color: var(--danger);">[X]</span>
+                </div>
             </div>
             <div id="terminal"><div>> Ready.</div></div>
         </div>
@@ -557,9 +520,40 @@
         function closeModal() { modal.style.display = "none"; }
         window.onclick = (e) => { if (e.target == modal) closeModal(); }
         function toggleTerminal() { const t = document.getElementById('terminal'); t.style.display = t.style.display==='none'?'block':'none'; }
-        
-        let activeFilter = 'all';
+        function hideTerminal() { document.getElementById('terminalWrapper').style.display = 'none'; }
 
+        // Terminal Resizer Logic
+        const resizer = document.getElementById('termResizer');
+        const wrapper = document.getElementById('terminalWrapper');
+        let isResizing = false;
+
+        if (resizer && wrapper) {
+            resizer.addEventListener('mousedown', (e) => {
+                isResizing = true;
+                document.body.style.cursor = 'ns-resize';
+                document.addEventListener('mousemove', handleMouseMove);
+                document.addEventListener('mouseup', handleMouseUp);
+            });
+        }
+
+        function handleMouseMove(e) {
+            if (!isResizing) return;
+            const newHeight = window.innerHeight - e.clientY;
+            if (newHeight > 50 && newHeight < window.innerHeight - 100) {
+                wrapper.style.height = `${newHeight}px`;
+            }
+        }
+
+        function handleMouseUp() {
+            if (isResizing) {
+                isResizing = false;
+                document.body.style.cursor = 'default';
+                document.removeEventListener('mousemove', handleMouseMove);
+                document.removeEventListener('mouseup', handleMouseUp);
+            }
+        }
+
+        let activeFilter = 'all';
         function setFilter(f) {
             activeFilter = f;
             document.querySelectorAll('.table-tools .btn').forEach(btn => {

@@ -116,7 +116,7 @@ def start_main_bot(auto_run=False):
     """Launches the main script in a separate command window with a dynamic title."""
     logical_date = get_logical_date()
     window_title = f"Audit Bot Server [{logical_date}]"
-    cmd = f'start "{window_title}" cmd /c python "{MAIN_SCRIPT}"'
+    cmd = f'start "{window_title}" cmd /k python "{MAIN_SCRIPT}"'
     if auto_run:
         cmd += " --auto"
 
