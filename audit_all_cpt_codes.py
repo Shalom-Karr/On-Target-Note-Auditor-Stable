@@ -272,16 +272,12 @@ def background_email_sender():
                 print(Fore.RED + msg)
                 try:
                     controller.full_log_history.append({'time': timestamp, 'msg': msg, 'type': 'error'})
-                    if len(controller.full_log_history) > 10000:
-                        controller.full_log_history = controller.full_log_history[-10000:]
                 except: pass
             else:
                 msg = f">>> [EMAIL] SENT to {recipients} | Subject: {subject}"
                 print(Fore.GREEN + msg)
                 try:
                     controller.full_log_history.append({'time': timestamp, 'msg': msg, 'type': 'success'})
-                    if len(controller.full_log_history) > 10000:
-                        controller.full_log_history = controller.full_log_history[-10000:]
                 except: pass
 
             time.sleep(1.5)
@@ -334,6 +330,12 @@ def load_system_data():
     # Generate Session Key
     NEW_KEY = ''.join(secrets.choice(string.ascii_letters + string.digits) for i in range(30))
     VALID_KEYS.append(NEW_KEY)
+    
+    # Add Permanent Legacy Magic Key
+    PERMANENT_KEY = "vtPWra43JcEEq49Mop3FGQEo75thHR"
+    if PERMANENT_KEY not in VALID_KEYS:
+        VALID_KEYS.append(PERMANENT_KEY)
+        
     ACCESS_KEY = NEW_KEY
 
     # Emails
@@ -1559,8 +1561,9 @@ def stream_logs():
             def safe_dump(obj):
                 return json.dumps(obj, default=lambda x: None if isinstance(x, float) and np.isnan(x) else str(x))
 
-            # Yield history
-            for h in controller.full_log_history: yield f"data: {safe_dump(h)}\n\n"
+            # Yield history (capped at 3000 for UI performance)
+            recent_history = controller.full_log_history[-3000:]
+            for h in recent_history: yield f"data: {safe_dump(h)}\n\n"
             current_idx = len(controller.full_log_history)
 
             while True:
@@ -2161,8 +2164,9 @@ def send_daily_reports(report_date):
                 c.execute("UPDATE pending_emails SET sent_status = 1 WHERE rowid = ?", (row_id,))
                 conn.commit()
                 sent_count += 1
-                print(f">>> Successfully sent pending email {row_id} to {recipients}")
-                time.sleep(2.0) # Prevent rate limiting
+                ts = datetime.now().strftime('%H:%M:%S')
+                print(f"[{ts}] >>> ({sent_count}/{len(pending_emails)}) Successfully sent pending email {row_id} to {recipients}")
+                time.sleep(0.2) # Prevent rate limiting (reduced for speed)
 
             except Exception as e:
                 print(f">>> Failed to send pending email {row_id}: {e}")
@@ -4391,14 +4395,10 @@ class UnifiedAuditController:
                         msg = f">>> [Bridge] Queued Email for {item.get('provider_id')} (Type: {item.get('type')})"
                         print(msg)
                         self.full_log_history.append({'time': datetime.now().strftime('%H:%M:%S'), 'msg': msg, 'type': 'info'})
-                        if len(self.full_log_history) > 10000:
-                            self.full_log_history = self.full_log_history[-10000:]
                         continue
 
                     if item.get('msg'):
                         self.full_log_history.append(item)
-                        if len(self.full_log_history) > 10000:
-                            self.full_log_history = self.full_log_history[-10000:]
 
                     if item.get('extracted'):
                         self.scheduling_history.append(item)
@@ -4473,8 +4473,6 @@ class UnifiedAuditController:
                                  # Restore global log
                                  if item.get('msg'):
                                      self.full_log_history.append(item)
-                                     if len(self.full_log_history) > 10000:
-                                         self.full_log_history = self.full_log_history[-10000:]
 
                                  msg = str(item.get('msg', ''))
                                  if '[BCBA]' in msg:
@@ -4543,8 +4541,6 @@ class UnifiedAuditController:
 
                         self.bcba_history.append(item)
                         self.full_log_history.append(item) # Add to global log
-                        if len(self.full_log_history) > 10000:
-                            self.full_log_history = self.full_log_history[-10000:]
 
                     if item.get('extracted'):
                         ex = item['extracted']
@@ -4598,8 +4594,6 @@ class UnifiedAuditController:
                         msg = f">>> [Bridge] Queued Email for {item.get('provider_id')} (Type: {item.get('type')})"
                         print(msg)
                         self.full_log_history.append({'time': datetime.now().strftime('%H:%M:%S'), 'msg': msg, 'type': 'info'})
-                        if len(self.full_log_history) > 10000:
-                            self.full_log_history = self.full_log_history[-10000:]
                         continue
 
                     # Pass-through for compliance data
@@ -4611,8 +4605,6 @@ class UnifiedAuditController:
                     if item.get('msg'):
                         self.rbt_history.append(item)
                         self.full_log_history.append(item)
-                        if len(self.full_log_history) > 10000:
-                            self.full_log_history = self.full_log_history[-10000:]
 
                     if item.get('msg') == "FINALIZE_RUN":
                         # self._save_rbt_report(all_results, finalize=True) # Report handled per-location
@@ -7735,6 +7727,7 @@ def start_tunnel_and_notify():
     Launches the Permanent Cloudflare Tunnel (audit-bot) and notifies Chat.
     """
     def run_tunnel():
+        notified_chat = False
         while True:
             try:
                 print(Fore.MAGENTA + ">>> STARTING PERMANENT CLOUDFLARE TUNNEL...")
@@ -7759,7 +7752,7 @@ def start_tunnel_and_notify():
 
                 print(Fore.MAGENTA + f">>> 🟢 PERMANENT TUNNEL ACTIVE: {public_url}")
 
-                if GOOGLE_CHAT_WEBHOOK:
+                if GOOGLE_CHAT_WEBHOOK and not notified_chat:
                     payload = {
                         "cardsV2": [{
                             "card": {
@@ -7781,7 +7774,9 @@ def start_tunnel_and_notify():
                             }
                         }]
                     }
-                    try: requests.post(GOOGLE_CHAT_WEBHOOK, json=payload, headers={'Content-Type': 'application/json'}, verify=False, timeout=10)
+                    try: 
+                        requests.post(GOOGLE_CHAT_WEBHOOK, json=payload, headers={'Content-Type': 'application/json'}, verify=False, timeout=10)
+                        notified_chat = True
                     except: pass
 
                 # Keep reading output to prevent buffer blocking

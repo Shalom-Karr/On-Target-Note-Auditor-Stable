@@ -12,8 +12,8 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 # === CONFIG ===
 MAIN_SCRIPT = "audit_all_cpt_codes.py"
-DB_FILE = os.path.join("SOAP Note Checker", "audit_history.db")
-BACKUP_DIR = os.path.join("SOAP Note Checker", "backups")
+DB_FILE = os.path.join("Unified_Audit_Data", "audit_history.db")
+BACKUP_DIR = os.path.join("Unified_Audit_Data", "backups")
 TARGET_TIME = "00:05"
 END_WINDOW = "09:00"
 PUBLIC_URL = "https://audit.ontargetnotes.com"
