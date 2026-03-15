@@ -2412,7 +2412,69 @@ def api_get_status():
                     data = json.load(f)
                     status["last_run_date"] = data.get('last_success_date')
             except: pass
+    last_completion_date = None
+    try:
+        _db_path = os.path.join("Unified_Audit_Data", "audit_history.db")
+        _conn = sqlite3.connect(_db_path)
+        _c = _conn.cursor()
+        _c.execute("""
+            SELECT date(Audit_Timestamp, 'unixepoch', 'localtime') as audit_date, COUNT(*) as cnt
+            FROM audit_sessions
+            GROUP BY audit_date
+            ORDER BY audit_date DESC
+            LIMIT 1
+        """)
+        _row = _c.fetchone()
+        if _row and _row[1] > 0:
+            last_completion_date = _row[0]
+        _conn.close()
+    except Exception:
+        pass
+    status["last_completion_date"] = last_completion_date
     return jsonify(status)
+
+@app.route('/api/schedule_check')
+def api_schedule_check():
+    """Check if audit data exists in the DB for the current logical date.
+    Uses 10:30 PM cutoff: if now >= 22:30, logical date = today; else yesterday.
+    """
+    from datetime import timedelta as _td
+
+    now = datetime.now()
+    current_minutes = now.hour * 60 + now.minute
+    target_minutes = 22 * 60 + 30  # 10:30 PM
+
+    if current_minutes >= target_minutes:
+        logical_date = now.strftime("%Y-%m-%d")
+    else:
+        logical_date = (now - _td(days=1)).strftime("%Y-%m-%d")
+
+    db_path = os.path.join("Unified_Audit_Data", "audit_history.db")
+    count = 0
+    last_ts = None
+
+    try:
+        conn = sqlite3.connect(db_path)
+        c = conn.cursor()
+        c.execute("""
+            SELECT COUNT(*), MAX(Audit_Timestamp)
+            FROM audit_sessions
+            WHERE date(Audit_Timestamp, 'unixepoch', 'localtime') = ?
+        """, (logical_date,))
+        row = c.fetchone()
+        if row:
+            count = row[0] or 0
+            last_ts = row[1]
+        conn.close()
+    except Exception:
+        pass
+
+    return jsonify({
+        "has_data": count > 0,
+        "count": count,
+        "logical_date": logical_date,
+        "last_audit_timestamp": last_ts
+    })
 
 @app.route('/api/resources')
 def get_resources():

@@ -112,6 +112,23 @@ def get_logical_date():
         from datetime import timedelta
         return (now - timedelta(days=1)).strftime("%Y-%m-%d")
 
+def check_audit_exists(logical_date):
+    """Checks audit_history.db for any audit sessions recorded on the given date.
+    This is the source of truth — if rows exist, the audit actually completed."""
+    import sqlite3
+    try:
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        c.execute("""
+            SELECT COUNT(*) FROM audit_sessions
+            WHERE date(Audit_Timestamp, 'unixepoch', 'localtime') = ?
+        """, (logical_date,))
+        count = c.fetchone()[0]
+        conn.close()
+        return count > 0
+    except Exception:
+        return False
+
 def start_main_bot(auto_run=False):
     """Launches the main script in a separate command window with a dynamic title."""
     logical_date = get_logical_date()
@@ -142,6 +159,8 @@ def kill_duplicate_watchdogs():
 
 def run_scheduler():
     last_status_log = 0
+    last_auto_trigger_date = None
+    target_time_minutes = 22 * 60 + 30  # 10:30 PM
     WINDOW_TITLE_PREFIX = "Audit Bot Server"
     
     log(f"WATCHDOG STARTED. Monitoring Target: {PUBLIC_URL}", "green")
@@ -157,6 +176,7 @@ def run_scheduler():
         # --- PHASE 1: TARGETED HEALTH CHECK ---
         is_530_error = False
         is_alive = False
+        is_bot_busy = False
         
         try:
             # Check local API first (most reliable source of truth)
@@ -185,10 +205,11 @@ def run_scheduler():
             if status_data:
                 is_bot_busy = status_data.get("is_auditing", False)
                 api_last_run = status_data.get("last_run_date", "Pending")
+                api_last_completion = status_data.get("last_completion_date", "Never")
                 
                 if time.time() - last_status_log > 300: # Every 5 minutes
                     busy_str = "AUDITING" if is_bot_busy else "IDLE"
-                    log(f"HEARTBEAT: Server is ONLINE | Bot State: {busy_str} | Last Run: {api_last_run}", "green")
+                    log(f"HEARTBEAT: Server is ONLINE | Bot State: {busy_str} | Last Run: {api_last_run} | Last Completion: {api_last_completion}", "green")
                     last_status_log = time.time()
                     backup_database()
             else:
@@ -212,6 +233,26 @@ def run_scheduler():
             log("Bot restarted. Waiting 180s for stabilization...", "magenta")
             time.sleep(180)
             continue
+
+        # --- PHASE 4: SCHEDULED AUTO-RUN ---
+        if is_alive and not is_bot_busy:
+            logical_date = get_logical_date()
+            now_dt = datetime.now()
+            current_m = now_dt.hour * 60 + now_dt.minute
+
+            # Only check after target time (10:30 PM)
+            if current_m >= target_time_minutes:
+                if last_auto_trigger_date != logical_date:
+                    has_data = check_audit_exists(logical_date)
+                    if not has_data:
+                        log(f"AUTO-SCHEDULE: No audit data found for {logical_date}. Triggering auto-run...", "cyan", "SCHED")
+                        start_main_bot(auto_run=True)
+                        last_auto_trigger_date = logical_date
+                        time.sleep(300)  # Wait 5 min before next cycle
+                        continue
+                    else:
+                        log(f"AUTO-SCHEDULE: Audit data exists for {logical_date} (last_completion confirmed). No action needed.", "green", "SCHED")
+                        last_auto_trigger_date = logical_date
 
         # Standard wait interval
         time.sleep(60)

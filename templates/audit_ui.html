@@ -323,11 +323,18 @@
                 </div>
 
                 <div class="control-group">
-                    <h3>3. Automation Scheduler</h3>
+                    <h3>3. Smart Scheduler</h3>
+                    <div id="scheduleDbStatus" style="font-size: 0.65rem; padding: 8px; border-radius: 6px; margin-bottom: 10px; background: rgba(255,255,255,0.03); border: 1px solid var(--border); text-align: center; color: var(--text-muted);">
+                        Checking audit status...
+                    </div>
                     <div style="font-size: 0.65rem; color: var(--text-muted); margin-bottom: 8px;">Run Auto-Fetch CR at:</div>
-                    <input type="time" id="scheduleTime" style="width:100%; background:var(--bg-dark); border:1px solid var(--border); color:white; padding:8px; border-radius:6px; margin-bottom:10px; outline:none;">
+                    <input type="time" id="scheduleTime" style="width:100%; background:var(--bg-dark); border:1px solid var(--border); color:white; padding:8px; border-radius:6px; margin-bottom:8px; font-family:'JetBrains Mono', monospace;">
+                    <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">
+                        <input type="checkbox" id="scheduleRepeat" style="accent-color: var(--primary); cursor:pointer;">
+                        <label for="scheduleRepeat" style="font-size:0.65rem; color:var(--text-muted); cursor:pointer;">🔁 Repeat Daily</label>
+                    </div>
                     <button class="btn btn-secondary" id="btnSchedule" onclick="toggleSchedule()" style="font-size:0.75rem;">⏰ Schedule Task</button>
-                    <div id="scheduleStatus" style="font-size:0.65rem; color:var(--warning); text-align:center; margin-top:8px; display:none;">Waiting...</div>
+                    <div id="scheduleStatus" style="font-size:0.65rem; color:var(--warning); text-align:center; margin-top:8px; display:none; line-height:1.4;">Waiting...</div>
                 </div>
             </div>
 
@@ -461,7 +468,62 @@
         let rowDataMap = {}, startTime = null, timerInterval = null;
         let selectedRowIndex = -1, activeFilter = 'all', chart = null, complianceData = [];
         let scheduleTimer = null;
+        let scheduleLastTriggeredDate = null;
 
+        // === SMART SCHEDULER: DB STATUS CHECK ===
+        function checkScheduleStatus() {
+            fetch('/api/schedule_check')
+                .then(r => r.json())
+                .then(data => {
+                    const el = document.getElementById('scheduleDbStatus');
+                    if (data.has_data && data.count > 0) {
+                        let timeStr = '';
+                        if (data.last_audit_timestamp) {
+                            const d = new Date(data.last_audit_timestamp * 1000);
+                            timeStr = ` at ${d.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}`;
+                        }
+                        el.innerHTML = `<span style="color:var(--success);">✅ Audit completed for ${data.logical_date}</span><br><span style="color:var(--text-muted);">${data.count} sessions${timeStr}</span>`;
+                        el.style.borderColor = 'rgba(16, 185, 129, 0.3)';
+                        el.style.background = 'rgba(16, 185, 129, 0.05)';
+                    } else {
+                        el.innerHTML = `<span style="color:var(--warning);">⏳ No audit data for ${data.logical_date}</span>`;
+                        el.style.borderColor = 'rgba(245, 158, 11, 0.3)';
+                        el.style.background = 'rgba(245, 158, 11, 0.05)';
+                    }
+                })
+                .catch(() => {
+                    const el = document.getElementById('scheduleDbStatus');
+                    el.innerHTML = '<span style="color:var(--text-muted);">⚠️ Could not check audit status</span>';
+                });
+        }
+        checkScheduleStatus();
+        setInterval(checkScheduleStatus, 120000);
+
+        // === LOCALSTORAGE PERSISTENCE ===
+        function saveScheduleConfig() {
+            const config = {
+                time: document.getElementById('scheduleTime').value,
+                repeat: document.getElementById('scheduleRepeat').checked,
+                active: scheduleTimer !== null
+            };
+            localStorage.setItem('ota_schedule_config', JSON.stringify(config));
+        }
+
+        function loadScheduleConfig() {
+            try {
+                const raw = localStorage.getItem('ota_schedule_config');
+                if (!raw) return;
+                const config = JSON.parse(raw);
+                if (config.time) document.getElementById('scheduleTime').value = config.time;
+                if (config.repeat) document.getElementById('scheduleRepeat').checked = true;
+                if (config.active && config.time) {
+                    toggleSchedule();
+                }
+            } catch(e) {}
+        }
+        loadScheduleConfig();
+
+        // === MAIN TOGGLE FUNCTION ===
         function toggleSchedule() {
             const btn = document.getElementById('btnSchedule');
             const status = document.getElementById('scheduleStatus');
@@ -473,6 +535,7 @@
                 btn.innerText = "⏰ Schedule Task";
                 btn.classList.remove('btn-danger');
                 status.style.display = 'none';
+                saveScheduleConfig();
                 return;
             }
 
@@ -489,27 +552,85 @@
             scheduleTimer = setInterval(() => {
                 const now = new Date();
                 const target = new Date();
-                target.setHours(hours, mins, 0, 0);
-
-                // If target is in the past, assume it's for tomorrow (tonight)
+                target.setHours(parseInt(hours), parseInt(mins), 0, 0);
                 if (target < now) target.setDate(target.getDate() + 1);
 
                 const diff = target - now;
                 const hh = Math.floor(diff / 3600000);
                 const mm = Math.floor((diff % 3600000) / 60000);
                 const ss = Math.floor((diff % 60000) / 1000);
+                status.innerHTML = `⏱ Running in <b>${hh}h ${mm}m ${ss}s</b>`;
 
-                status.innerText = `Running in ${hh}h ${mm}m ${ss}s`;
-
-                if (diff <= 0) {
+                if (diff <= 1000) {
                     clearInterval(scheduleTimer);
                     scheduleTimer = null;
+                    smartTrigger(hours, mins);
+                }
+            }, 1000);
+
+            saveScheduleConfig();
+        }
+
+        // === SMART TRIGGER: CHECK DB BEFORE RUNNING ===
+        function smartTrigger(hours, mins) {
+            const status = document.getElementById('scheduleStatus');
+            const btn = document.getElementById('btnSchedule');
+            const repeatEnabled = document.getElementById('scheduleRepeat').checked;
+
+            status.innerHTML = '<span style="color:var(--primary);">🔍 Checking database...</span>';
+
+            fetch('/api/schedule_check')
+                .then(r => r.json())
+                .then(data => {
+                    const logicalDate = data.logical_date;
+
+                    if (data.has_data && data.count > 0) {
+                        const msg = `Scheduled run skipped — audit already completed for ${logicalDate} (${data.count} sessions found).`;
+                        showToast(msg, "info");
+                        const div = document.createElement('div');
+                        div.innerHTML = `<span style="color:#64748b">[${new Date().toLocaleTimeString()}]</span> <span style="color:var(--warning);">[SCHEDULER] ${msg}</span>`;
+                        terminal.appendChild(div);
+                        terminal.scrollTop = terminal.scrollHeight;
+
+                        if (repeatEnabled) {
+                            status.innerHTML = `<span style="color:var(--success);">✅ Skipped — data exists.</span><br><span style="color:var(--text-muted);">Next run: tomorrow at ${hours}:${String(mins).padStart(2,'0')}</span>`;
+                            setTimeout(() => { toggleSchedule(); }, 2000);
+                        } else {
+                            status.innerHTML = '<span style="color:var(--success);">✅ Skipped — audit already ran.</span>';
+                            btn.innerText = "⏰ Schedule Task";
+                            btn.classList.remove('btn-danger');
+                        }
+                    } else {
+                        const msg = `No audit data for ${logicalDate}. Triggering Auto-Fetch CR...`;
+                        showToast(msg, "success");
+                        const div = document.createElement('div');
+                        div.innerHTML = `<span style="color:#64748b">[${new Date().toLocaleTimeString()}]</span> <span style="color:var(--success);">[SCHEDULER] ${msg}</span>`;
+                        terminal.appendChild(div);
+                        terminal.scrollTop = terminal.scrollHeight;
+
+                        startAutoCR();
+
+                        if (repeatEnabled) {
+                            status.innerHTML = `<span style="color:var(--success);">🚀 Triggered!</span><br><span style="color:var(--text-muted);">Next run: tomorrow at ${hours}:${String(mins).padStart(2,'0')}</span>`;
+                            setTimeout(() => { toggleSchedule(); }, 5000);
+                        } else {
+                            status.innerHTML = '<span style="color:var(--success);">🚀 Triggered!</span>';
+                            btn.innerText = "⏰ Schedule Task";
+                            btn.classList.remove('btn-danger');
+                        }
+                    }
+
+                    checkScheduleStatus();
+                    saveScheduleConfig();
+                })
+                .catch(err => {
+                    showToast("Schedule check failed — running anyway as fallback.", "error");
+                    startAutoCR();
                     btn.innerText = "⏰ Schedule Task";
                     btn.classList.remove('btn-danger');
                     status.style.display = 'none';
-                    startAutoCR();
-                }
-            }, 1000);
+                    saveScheduleConfig();
+                });
         }
 
         function showView(v) {

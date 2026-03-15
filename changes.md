@@ -1,5 +1,22 @@
 # Changelog
 
+## [2026-03-15]
+### Added
+- New `last_completion_date` field in `/api/get_status` — queries the database to confirm when the most recent audit actually completed with data (vs `last_run_date` which only means the bot was triggered)
+- New `/api/schedule_check` endpoint that queries `audit_history.db` to check if today's audit has already completed for the current logical date
+- Smart scheduler in `audit_ui.html` that checks the database before triggering — skips runs when data already exists
+- "Repeat Daily" toggle for true recurring scheduling
+- Schedule state persisted to `localStorage` (survives page refresh/close)
+- Live audit status indicator in scheduler panel showing DB state on page load
+- Watchdog `check_audit_exists()` helper for direct SQLite verification
+- Watchdog Phase 4: Auto-run scheduling that checks the DB after 10:30 PM and triggers `--auto` if no audit data exists for the logical date
+
+### Changed
+- Upgraded Automation Scheduler (Section 3) from simple countdown to database-aware smart scheduler
+- `audit_watchdog.py` now includes schedule-aware auto-run logic with duplicate trigger prevention
+- Watchdog heartbeat log now includes `Last Completion` date from the new `/api/get_status` field
+- Initialized `is_bot_busy = False` at top of while loop for safe Phase 4 access
+
 ## [2026-03-13]
 ### Added
 - Created `GLOBAL_LOG_BUFFER` and `global_log()` helper to capture initialization events before the main `UnifiedAuditController` is fully instantiated.
