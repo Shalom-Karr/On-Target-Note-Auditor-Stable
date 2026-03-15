@@ -1771,8 +1771,12 @@ def api_history_load(filename):
         if not os.path.exists(path):
             return jsonify({"error": "File not found"}), 404
 
-        with open(path, 'r') as f:
-            data = json.load(f)
+        with open(path, 'r', encoding='utf-8') as f:
+            raw_data = f.read()
+            # Clean invalid NaN tokens natively outputted by Python json dump
+            raw_data = re.sub(r'\bNaN\b', 'null', raw_data)
+            data = json.loads(raw_data)
+            
         return jsonify(data)
     except Exception as e:
         return jsonify({"error": str(e)})
