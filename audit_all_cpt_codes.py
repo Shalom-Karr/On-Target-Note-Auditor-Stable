@@ -58,6 +58,15 @@ def _safe_uc_del(self):
         pass
 uc.Chrome.__del__ = _safe_uc_del
 
+def get_chrome_major_version():
+    try:
+        import os, re
+        out = os.popen('reg query "HKEY_CURRENT_USER\\Software\\Google\\Chrome\\BLBeacon" /v version').read()
+        match = re.search(r'version\s+REG_SZ\s+(\d+)\.', out)
+        if match: return int(match.group(1))
+    except: pass
+    return None # Let uc automatically fallback if registry read fails
+
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -3720,7 +3729,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
                         if os.name == 'nt' and service: service.creationflags = subprocess.CREATE_NO_WINDOW
 
-                        driver = uc.Chrome(options=options, version_main=146)
+                        driver = uc.Chrome(options=options, version_main=get_chrome_major_version())
 
                         # --- AGGRESSIVE RESOURCE BLOCKING VIA CDP ---
                         try:
@@ -4545,7 +4554,7 @@ class CatalystMapper:
                     time.sleep(2)
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
-            self.driver = uc.Chrome(options=options, version_main=146)
+            self.driver = uc.Chrome(options=options, version_main=get_chrome_major_version())
             wait = WebDriverWait(self.driver, 45)
 
             # Login
@@ -4642,7 +4651,7 @@ class CatalystMapper:
 
             service = Service(DRIVER_PATH)
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
-            self.driver = uc.Chrome(options=options, version_main=146)
+            self.driver = uc.Chrome(options=options, version_main=get_chrome_major_version())
             wait = WebDriverWait(self.driver, 20)
 
             # Login
@@ -4676,18 +4685,37 @@ class CatalystMapper:
 
                     # Try "Last, First" for better accuracy if possible, otherwise Name provided
                     search_query = name
-                    # If name is "First Last", try to convert to "Last, First" for search if simple split works
                     parts = name.strip().split(" ")
-                    if len(parts) == 2:
-                        search_query = f"{parts[1]}, {parts[0]}"
+                    if len(parts) >= 2:
+                        search_query = f"{parts[-1]}, {parts[0]}"
+                        target_last = parts[-1].lower()
+                    else:
+                        target_last = name.lower()
 
                     search_box.send_keys(search_query)
-                    time.sleep(1.0)
-                    search_box.send_keys(Keys.ENTER)
+                    time.sleep(1.5)
 
-                    # Click GO
-                    go_btn = self.driver.find_element(By.ID, "search")
-                    go_btn.click()
+                    # Look at dropdown results and click the correct active student
+                    results = self.driver.find_elements(By.CSS_SELECTOR, "#searchfield_chosen ul.chosen-results li.active-result")
+                    clicked = False
+                    for r in results:
+                        r_class = r.get_attribute("class")
+                        r_text = r.text
+                        if "inactive-student" not in r_class and "[inactive]" not in r_text.lower() and "delete" not in r_text.lower():
+                            if target_last in r_text.lower():
+                                self.driver.execute_script("arguments[0].click();", r)
+                                search_box.send_keys(Keys.ENTER)
+                                clicked = True
+                                break
+                    
+                    if not clicked:
+                        search_box.send_keys(Keys.DOWN)
+                        search_box.send_keys(Keys.ENTER)
+                        try:
+                            go_btn = self.driver.find_element(By.ID, "search")
+                            self.driver.execute_script("arguments[0].click();", go_btn)
+                        except: pass
+
                     time.sleep(2)
 
                     # 2. Check Results (Fuzzy Match Logic)
@@ -4790,7 +4818,7 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
         service = Service(driver_path)
         if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
 
-        driver = uc.Chrome(options=options, version_main=146)
+        driver = uc.Chrome(options=options, version_main=get_chrome_major_version())
         wait = WebDriverWait(driver, 30)
 
         # Login
@@ -6184,7 +6212,7 @@ class UnifiedAuditController:
         if os.name == 'nt':
              service.creationflags = subprocess.CREATE_NO_WINDOW
 
-        driver = uc.Chrome(options=options, version_main=146)
+        driver = uc.Chrome(options=options, version_main=get_chrome_major_version())
 
         driver.set_page_load_timeout(90)
         wait = WebDriverWait(driver, 45)
