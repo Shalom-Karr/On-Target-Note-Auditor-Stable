@@ -137,12 +137,31 @@
 
     <div class="main">
         <div class="toolbar">
-            <div>
-                <div class="session-title" id="currentSession">Select a Session</div>
-                <div class="session-meta" id="currentMeta">No data loaded</div>
+            <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-bottom: 15px;">
+                <div>
+                    <div class="session-title" id="currentSession">Select a Session</div>
+                    <div class="session-meta" id="currentMeta">No data loaded</div>
+                </div>
+                <div id="actions" style="display:none; display:flex; gap: 10px; align-items: center;">
+                    <input type="email" id="exportEmail" placeholder="Email address" style="background: var(--bg-dark); border: 1px solid var(--border); color: white; padding: 6px 10px; border-radius: 4px; font-size: 0.8rem; outline: none;">
+                    <button class="btn" style="background: var(--primary); color: white;" onclick="exportFilteredData('email')">📧 Email</button>
+                    <button class="btn btn-download" onclick="exportFilteredData('download')">📥 Download Excel</button>
+                </div>
             </div>
-            <div id="actions" style="display:none;">
-                <a id="btnDownload" href="#" class="btn btn-download">📥 Download Excel</a>
+            <div id="filterBar" style="display:none; gap: 10px; flex-wrap: wrap; background: rgba(0,0,0,0.2); padding: 10px; border-radius: 6px; border: 1px solid var(--border);">
+                <select id="filterType" class="btn" style="background: var(--bg-dark); border: 1px solid var(--border); color: white; outline: none;" onchange="applyFilters()">
+                    <option value="all">All Audit Types</option>
+                    <option value="rbt">RBT Audit</option>
+                    <option value="scheduling">Scheduling Audit</option>
+                    <option value="bcba">BCBA Audit</option>
+                </select>
+                <select id="filterLocation" class="btn" style="background: var(--bg-dark); border: 1px solid var(--border); color: white; outline: none;" onchange="applyFilters()">
+                    <option value="all">All Locations</option>
+                </select>
+                <select id="filterRisk" class="btn" style="background: var(--bg-dark); border: 1px solid var(--border); color: white; outline: none;" onchange="applyFilters()">
+                    <option value="all">All Risk Levels</option>
+                </select>
+                <input type="text" id="filterSearch" placeholder="Search Client or Provider..." style="background: var(--bg-dark); border: 1px solid var(--border); color: white; padding: 6px 10px; border-radius: 4px; font-size: 0.8rem; outline: none; flex: 1; min-width: 150px;" onkeyup="applyFilters()">
             </div>
         </div>
 
@@ -243,6 +262,9 @@
                 });
         }
 
+        let allSessionData = [];
+        let filteredSessionData = [];
+
         function renderData(data, filename) {
             let prettyTitle = filename;
             try {
@@ -260,8 +282,8 @@
             } catch(e) {}
             
             document.getElementById('currentSession').innerText = "Session: " + prettyTitle;
-            document.getElementById('actions').style.display = 'block';
-            document.getElementById('btnDownload').href = `/api/history/download_report/${filename}`;
+            document.getElementById('actions').style.display = 'flex';
+            document.getElementById('filterBar').style.display = 'flex';
             
             const tbody = document.getElementById('tableBody');
             tbody.innerHTML = "";
@@ -291,11 +313,109 @@
                 map[id].bcba = i;
             });
 
-            const merged = Object.values(map);
-            document.getElementById('currentMeta').innerText = `${merged.length} Unique Sessions Found`;
+            allSessionData = Object.values(map);
+            
+            // Collect unique locations to populate location filter
+            const locations = new Set();
+            allSessionData.forEach(group => {
+                const info = group.rbt || group.sched || group.bcba || {};
+                const loc = (info.LocationDescription || info.Location || info.Ensora_Site || '').trim();
+                if(loc && loc !== 'N/A' && loc !== 'Unknown') locations.add(loc);
+                rowData[group.id] = group;
+            });
+            
+            const locFilter = document.getElementById('filterLocation');
+            locFilter.innerHTML = '<option value="all">All Locations</option>';
+            Array.from(locations).sort().forEach(loc => {
+                const opt = document.createElement('option');
+                opt.value = loc;
+                opt.innerText = loc;
+                locFilter.appendChild(opt);
+            });
+
+            // Reset filters
+            document.getElementById('filterType').value = 'all';
+            document.getElementById('filterLocation').value = 'all';
+            document.getElementById('filterRisk').value = 'all';
+            document.getElementById('filterSearch').value = '';
+
+            applyFilters();
+        }
+        
+        function applyFilters() {
+            const fType = document.getElementById('filterType').value;
+            const fLoc = document.getElementById('filterLocation').value;
+            const fSearch = document.getElementById('filterSearch').value.toLowerCase();
+            const fRisk = document.getElementById('filterRisk').value;
+            
+            // Step 1: Filter by Type, Location, Search
+            let baseFiltered = allSessionData.filter(group => {
+                const info = group.rbt || group.sched || group.bcba || {};
+                
+                // Type Filter
+                if(fType === 'rbt' && !group.rbt) return false;
+                if(fType === 'scheduling' && !group.sched) return false;
+                if(fType === 'bcba' && !group.bcba) return false;
+                
+                // Location Filter
+                if(fLoc !== 'all') {
+                    const loc = (info.LocationDescription || info.Location || info.Ensora_Site || '').trim();
+                    if(loc !== fLoc) return false;
+                }
+                
+                // Search Filter
+                if(fSearch) {
+                    const c_name = `${info.ClientFirstName || info.Client_Name || ''} ${info.ClientLastName || ''}`.trim().toLowerCase();
+                    const p_name = `${info.ProviderFirstName || info.Provider_Name || ''} ${info.ProviderLastName || ''}`.trim().toLowerCase();
+                    if(!c_name.includes(fSearch) && !p_name.includes(fSearch) && !group.id.toLowerCase().includes(fSearch)) return false;
+                }
+                
+                return true;
+            });
+            
+            // Extract max risk for each session dynamically based on selected type
+            baseFiltered.forEach(group => {
+                let r_risk = 0, s_risk = 0, b_risk = 0;
+                if(fType === 'all' || fType === 'rbt') r_risk = group.rbt ? parseInt(group.rbt.Risk_Level || 0) : 0;
+                if(fType === 'all' || fType === 'scheduling') s_risk = group.sched ? parseInt(group.sched.Risk_Level || group.sched.AI_Risk || 0) : 0;
+                if(fType === 'all' || fType === 'bcba') b_risk = group.bcba ? parseInt(group.bcba.Risk_Score || 0) : 0;
+                group._maxRisk = Math.max(r_risk, s_risk, b_risk);
+            });
+
+            // Step 2: Build dynamic Risk Dropdown
+            const riskSelect = document.getElementById('filterRisk');
+            const currentRiskSelection = riskSelect.value;
+            const uniqueRisks = new Set(baseFiltered.map(g => g._maxRisk).filter(r => r > 0));
+            
+            riskSelect.innerHTML = '<option value="all">All Risk Levels</option>';
+            Array.from(uniqueRisks).sort((a,b) => b - a).forEach(r => {
+                const opt = document.createElement('option');
+                opt.value = r;
+                opt.innerText = `Level ${r}`;
+                riskSelect.appendChild(opt);
+            });
+            
+            // Restore selection if it still exists
+            if(uniqueRisks.has(parseInt(currentRiskSelection))) {
+                riskSelect.value = currentRiskSelection;
+            }
+            
+            // Step 3: Apply Risk Filter
+            filteredSessionData = baseFiltered.filter(group => {
+                if(riskSelect.value !== 'all' && group._maxRisk != riskSelect.value) return false;
+                return true;
+            });
+
+            renderTable(filteredSessionData);
+        }
+
+        function renderTable(dataArray) {
+            const tbody = document.getElementById('tableBody');
+            tbody.innerHTML = "";
+            document.getElementById('currentMeta').innerText = `${dataArray.length} Unique Sessions Displayed`;
 
             let count = 0;
-            merged.forEach(group => {
+            dataArray.forEach(group => {
                 const tr = document.createElement('tr');
                 
                 // Get general info from whichever audit found it
@@ -325,8 +445,6 @@
                 const b_risk = group.bcba ? parseInt(group.bcba.Risk_Score || 0) : 0;
                 const b_stat = group.bcba ? group.bcba.CAT_Status : null;
 
-                rowData[group.id] = group;
-
                 tr.innerHTML = `
                     <td style="font-family:monospace;">${date}</td>
                     <td style="font-family:monospace; color:var(--text-muted); font-size:0.7rem;">${time}</td>
@@ -345,8 +463,52 @@
             });
 
             if (count === 0) {
-                tbody.innerHTML = "<tr><td colspan='9' style='text-align:center; padding:40px; color:gray;'>No data records found in this session log.</td></tr>";
+                tbody.innerHTML = "<tr><td colspan='9' style='text-align:center; padding:40px; color:gray;'>No data records match the current filters.</td></tr>";
             }
+        }
+
+        function exportFilteredData(method) {
+            if (filteredSessionData.length === 0) return alert("No data to export.");
+            
+            const email = document.getElementById('exportEmail').value;
+            if (method === 'email' && !email) {
+                return alert("Please enter an email address.");
+            }
+
+            const payload = {
+                filename: currentFile,
+                method: method,
+                email: email,
+                // Send exactly the data being displayed, separated by type
+                rbt: filteredSessionData.filter(g => g.rbt).map(g => g.rbt),
+                sched: filteredSessionData.filter(g => g.sched).map(g => g.sched),
+                bcba: filteredSessionData.filter(g => g.bcba).map(g => g.bcba)
+            };
+
+            const btn = document.getElementById('actions');
+            const oldHtml = btn.innerHTML;
+            btn.innerHTML = `<span style="color:var(--text-muted);">Processing...</span>`;
+
+            fetch('/api/history/export_filtered', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(payload)
+            }).then(r => r.json())
+              .then(data => {
+                  btn.innerHTML = oldHtml; // Restore buttons
+                  if(data.status === 'success') {
+                      if(method === 'download') {
+                          window.location.href = data.url;
+                      } else {
+                          alert(data.msg);
+                      }
+                  } else {
+                      alert("Export failed: " + data.msg);
+                  }
+              }).catch(e => {
+                  btn.innerHTML = oldHtml;
+                  alert("Network error.");
+              });
         }
         
         function showDetails(id) {

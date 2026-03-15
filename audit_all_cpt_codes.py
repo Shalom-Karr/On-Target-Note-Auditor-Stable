@@ -1460,7 +1460,7 @@ def index():
         </script>
     </body>
     </html>
-    """, site_options=site_options, rbt_checkboxes=rbt_checkboxes, sched_checkboxes=sched_checkboxes)
+    """, site_options=site_options, rbt_checkboxes=rbt_checkboxes, sched_checkboxes=sched_checkboxes, backup_checkboxes=backup_checkboxes)
 
 def serve_modified_ui(template_name, replacements):
     try:
@@ -1816,6 +1816,79 @@ def api_history_download(filename):
 
     except Exception as e:
         return str(e), 500
+
+@app.route('/api/history/export_filtered', methods=['POST'])
+def api_export_filtered():
+    try:
+        data = request.json
+        method = data.get('method')
+        email = data.get('email')
+        filename = data.get('filename', 'Filtered_Archive.json').replace('.json', '')
+        
+        rbt_data = data.get('rbt', [])
+        sched_data = data.get('sched', [])
+        bcba_data = data.get('bcba', [])
+
+        if not rbt_data and not sched_data and not bcba_data:
+            return jsonify({"status": "error", "msg": "No data to export."})
+
+        # Generate Temp Excel with multiple sheets
+        temp_file = os.path.join(RBT_FOLDER, f"FILTERED_{filename}.xlsx")
+        
+        with pd.ExcelWriter(temp_file, engine='openpyxl') as writer:
+            if rbt_data:
+                df = pd.DataFrame(rbt_data)
+                if 'Risk_Level' in df.columns:
+                    df['Risk_Level'] = pd.to_numeric(df['Risk_Level'], errors='coerce').fillna(0).astype(int)
+                    df.sort_values(by='Risk_Level', ascending=False, inplace=True)
+                df.to_excel(writer, sheet_name='RBT Audit', index=False)
+                
+            if sched_data:
+                df = pd.DataFrame(sched_data)
+                if 'AI_Risk' in df.columns:
+                    df['AI_Risk'] = pd.to_numeric(df['AI_Risk'], errors='coerce').fillna(0).astype(int)
+                    df.sort_values(by='AI_Risk', ascending=False, inplace=True)
+                df.to_excel(writer, sheet_name='Scheduling Audit', index=False)
+                
+            if bcba_data:
+                df = pd.DataFrame(bcba_data)
+                if 'Risk_Score' in df.columns:
+                    df['Risk_Score'] = pd.to_numeric(df['Risk_Score'], errors='coerce').fillna(0).astype(int)
+                    df.sort_values(by='Risk_Score', ascending=False, inplace=True)
+                df.to_excel(writer, sheet_name='BCBA Audit', index=False)
+
+        if method == 'download':
+            # Create a simple download route if it doesn't exist, or we can use an existing one
+            # Actually, we can return a URL to a route that serves from RBT_FOLDER
+            return jsonify({"status": "success", "url": f"/api/download_temp/{os.path.basename(temp_file)}"})
+            
+        elif method == 'email':
+            if not email: return jsonify({"status": "error", "msg": "No email provided."})
+            
+            # Prepare Email Task
+            msg = MIMEMultipart()
+            msg['From'] = EMAIL_SENDER
+            msg['To'] = email
+            msg['Subject'] = f"Filtered Audit Report: {filename}"
+            msg.attach(MIMEText(f"Attached is the filtered audit report generated from {filename}.\n\nTotal RBT Records: {len(rbt_data)}\nTotal Scheduling Records: {len(sched_data)}\nTotal BCBA Records: {len(bcba_data)}", 'plain'))
+            
+            with open(temp_file, "rb") as attachment:
+                part = MIMEBase("application", "octet-stream")
+                part.set_payload(attachment.read())
+            encoders.encode_base64(part)
+            part.add_header("Content-Disposition", f"attachment; filename= {os.path.basename(temp_file)}")
+            msg.attach(part)
+            
+            PENDING_EMAIL_QUEUE.put({'recipients': [email], 'msg_string': msg.as_string()})
+            return jsonify({"status": "success", "msg": f"Report queued for email to {email}"})
+
+    except Exception as e:
+        return jsonify({"status": "error", "msg": str(e)})
+
+@app.route('/api/download_temp/<filename>')
+def download_temp(filename):
+    if ".." in filename: return "Invalid", 400
+    return send_from_directory(RBT_FOLDER, filename, as_attachment=True)
 
 @app.route('/stream/bcba')
 def stream_bcba():
