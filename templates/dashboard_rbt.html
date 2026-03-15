@@ -972,18 +972,20 @@
 
         function closeModal() { modal.style.display = "none"; }
         window.onclick = (e) => { if (e.target == modal) closeModal(); }
-        function toggleTerminal() { const t = document.getElementById('terminal'); t.style.display = t.style.display==='none'?'block':'none'; }
-        function hideTerminal() { document.getElementById('terminalWrapper').style.display = 'none'; }
-        
         // Terminal Resizer Logic
         const resizer = document.getElementById('termResizer');
         const wrapper = document.getElementById('terminalWrapper');
+        const appLayout = document.querySelector('.app-layout');
         let isResizing = false;
         
         if (resizer && wrapper) {
             resizer.addEventListener('mousedown', (e) => {
                 isResizing = true;
                 document.body.style.cursor = 'ns-resize';
+                
+                // Disable the 0.5s transition temporarily so dragging is smooth and instant
+                appLayout.style.transition = 'none'; 
+                
                 document.addEventListener('mousemove', handleMouseMove);
                 document.addEventListener('mouseup', handleMouseUp);
             });
@@ -992,8 +994,9 @@
         function handleMouseMove(e) {
             if (!isResizing) return;
             const newHeight = window.innerHeight - e.clientY;
-            if (newHeight > 50 && newHeight < window.innerHeight - 100) {
-                wrapper.style.height = `${newHeight}px`;
+            if (newHeight > 35 && newHeight < window.innerHeight - 100) {
+                // IMPORTANT: Resize the CSS Grid row instead of the div itself
+                appLayout.style.gridTemplateRows = `70px 1fr ${newHeight}px`;
             }
         }
         
@@ -1001,9 +1004,33 @@
             if (isResizing) {
                 isResizing = false;
                 document.body.style.cursor = 'default';
+                
+                // Restore the transition for smooth tab switching
+                appLayout.style.transition = 'all 0.5s ease'; 
+                
                 document.removeEventListener('mousemove', handleMouseMove);
                 document.removeEventListener('mouseup', handleMouseUp);
             }
+        }
+
+        // Updated toggles to respect the CSS Grid layout
+        function toggleTerminal() { 
+            const t = document.getElementById('terminal'); 
+            const termToggle = document.getElementById('termToggle');
+            if(t.style.display === 'none') {
+                t.style.display = 'block';
+                termToggle.innerText = '[-]';
+                appLayout.style.gridTemplateRows = `70px 1fr 200px`; // Default open height
+            } else {
+                t.style.display = 'none';
+                termToggle.innerText = '[+]';
+                appLayout.style.gridTemplateRows = `70px 1fr 34px`; // Collapsed height (header only)
+            }
+        }
+        
+        function hideTerminal() { 
+            wrapper.style.display = 'none'; 
+            appLayout.style.gridTemplateRows = `70px 1fr 0px`; // Remove entirely from grid
         }
 
                 function getLocations() {
