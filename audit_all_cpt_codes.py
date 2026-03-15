@@ -5308,7 +5308,7 @@ class UnifiedAuditController:
                 temp_profile = os.path.join(SCRIPT_DIR, "temp_profile_" + str(int(time.time())))
                 options.add_argument(f"--user-data-dir={temp_profile}")
 
-            options.add_experimental_option('useAutomationExtension', False)
+            # options.add_experimental_option('useAutomationExtension', False)
 
             # Set Download Preferences
             prefs = {"download.default_directory": RBT_DOWNLOADS, "download.prompt_for_download": False}
@@ -5769,7 +5769,7 @@ class UnifiedAuditController:
         options.add_argument(f"--load-extension={EXT_PATH}")
         options.add_argument(f"--user-data-dir={BOT_PROFILE}")
 
-        options.add_experimental_option('useAutomationExtension', False)
+        # options.add_experimental_option('useAutomationExtension', False)
 
         prefs = {"download.default_directory": RBT_DOWNLOADS, "download.prompt_for_download": False}
         options.add_experimental_option("prefs", prefs)
