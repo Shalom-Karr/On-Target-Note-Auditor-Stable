@@ -1287,11 +1287,20 @@ def index():
                     <div class="modal-section-title">
                         <span>Include Reports</span>
                     </div>
-                    <div class="checkbox-grid">
+                    <div class="checkbox-grid" style="margin-bottom: 15px;">
                         <label><input type="checkbox" id="backup-bcba" checked> BCBA Audit</label>
                         <label><input type="checkbox" id="backup-rbt" checked> RBT Audit</label>
                         <label><input type="checkbox" id="backup-sched" checked> Scheduling Audit</label>
                     </div>
+
+                    <div class="modal-section-title">
+                        <span>Delivery Method</span>
+                    </div>
+                    <div class="checkbox-grid" style="margin-bottom: 15px;">
+                        <label><input type="radio" name="backup-delivery" value="default" onclick="document.getElementById('backup-custom-email').style.display='none'" checked> Default Lists (Site Managers & Admins)</label>
+                        <label><input type="radio" name="backup-delivery" value="custom" onclick="document.getElementById('backup-custom-email').style.display='block'"> Custom Email Address</label>
+                    </div>
+                    <input type="email" id="backup-custom-email" placeholder="Enter custom email address" style="display: none; width: 100%; background: #0b0f1a; border: 1px solid #334155; color: white; border-radius: 4px; padding: 8px; box-sizing: border-box; font-family: monospace;">
                 </div>
 
                 <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
@@ -1349,17 +1358,24 @@ def index():
                 container.style.display = source === 'history' ? 'block' : 'none';
             };
 
-            function sendBackupReports() {                const source = document.querySelector('input[name="backup-source"]:checked').value;
+            function sendBackupReports() {
+                const source = document.querySelector('input[name="backup-source"]:checked').value;
                 const startDate = document.getElementById('backup-date-start') ? document.getElementById('backup-date-start').value : null;
                 const endDate = document.getElementById('backup-date-end') ? document.getElementById('backup-date-end').value : null;
-
+                
                 const bcba = document.getElementById('backup-bcba').checked;
                 const rbt = document.getElementById('backup-rbt').checked;
                 const sched = document.getElementById('backup-sched').checked;
                 const locs = Array.from(document.querySelectorAll('.backup-cb:checked')).map(cb => cb.value);
+                
+                const delivery = document.querySelector('input[name="backup-delivery"]:checked').value;
+                const customEmail = document.getElementById('backup-custom-email').value.trim();
 
                 if (source === 'history' && (!startDate || !endDate)) {
                     return alert('Please select both a start and end date.');
+                }
+                if (delivery === 'custom' && !customEmail) {
+                    return alert('Please enter a valid custom email address.');
                 }
 
                 closeBackupModal();
@@ -1375,7 +1391,8 @@ def index():
                         run_bcba: bcba,
                         run_rbt: rbt,
                         run_scheduling: sched,
-                        locations: locs
+                        locations: locs,
+                        custom_email: delivery === 'custom' ? customEmail : null
                     })
                 })
                 .then(res => res.json())
@@ -1548,12 +1565,35 @@ def view_settings():
     if os.path.exists(PROVIDER_EMAIL_FILE):
         try:
             with open(PROVIDER_EMAIL_FILE, 'r', encoding='utf-8') as f:
-                emails = [line.strip().split(',') for line in f.readlines() if line.strip()]
+                # Handle comma or tab separated just in case
+                emails = [re.split(r'[,\t]+', line.strip()) for line in f.readlines() if line.strip()]
         except: pass
 
     # Exclude the header row
     email_data = [e for e in emails[1:] if len(e) >= 3]
     return render_template("dashboard_settings.html", emails=email_data)
+
+@app.route('/api/add_email', methods=['POST'])
+def api_add_email():
+    data = request.json
+    try:
+        cr_id = str(data.get('cr_id', '')).strip()
+        email = str(data.get('email', '')).strip()
+        first = str(data.get('first_name', '')).strip()
+        last = str(data.get('last_name', '')).strip()
+        
+        if not all([cr_id, email, first, last]):
+            return jsonify({"error": "All fields are required"}), 400
+            
+        with open(PROVIDER_EMAIL_FILE, 'a', encoding='utf-8') as f:
+            f.write(f"\n{cr_id},{email},{first},{last}")
+            
+        # Update in-memory dict instantly
+        PROVIDER_EMAILS[cr_id] = email
+            
+        return jsonify({"status": "success"})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 @app.route('/api/add_skips', methods=['POST'])
 def api_add_skips():
@@ -1824,7 +1864,7 @@ def api_analytics_data():
                 with open(PROVIDER_EMAIL_FILE, 'r', encoding='utf-8') as f:
                     for line in f.readlines()[1:]: # Skip header
                         if line.strip():
-                            parts = line.strip().split(',')
+                            parts = re.split(r'[,\t]+', line.strip())
                             if len(parts) > 0:
                                 pid = str(parts[0]).strip().split('.')[0] # Handle any floating point strings
                                 active_provider_ids.add(pid)
@@ -2136,6 +2176,7 @@ def api_backup_reports():
     run_rbt = data.get('run_rbt', True)
     run_scheduling = data.get('run_scheduling', True)
     target_locations = data.get('locations', [])
+    custom_email = data.get('custom_email')
 
     if source == 'history' and (not start_date or not end_date):
         return jsonify({"status": "error", "msg": "No date range provided."})
@@ -2175,8 +2216,7 @@ def api_backup_reports():
                     global_log(Fore.RED + f">>> [BACKUP] No history found in range {start_date} to {end_date}.", "error")
                     return
 
-                # Keep only the latest file for each unique date to prevent duplicates if ran multiple times a day
-                # Or we can aggregate all of them. Aggregating all is safest, but we should drop duplicates by ID.
+                # Aggregate all
                 for fpath in matched_files:
                     with open(fpath, 'r', encoding='utf-8') as f:
                         raw_data = f.read()
@@ -2211,7 +2251,7 @@ def api_backup_reports():
                 results = deduplicate(filter_by_loc(results), 'Entry_ID')
                 if results:
                     global_log(Fore.CYAN + ">>> [BACKUP] Generating BCBA Backup Report...")
-                    controller._save_bcba_report(results)
+                    controller._save_bcba_report(results, finalize=True, custom_email=custom_email)
 
             if run_rbt and aggregated_archive.get('rbt'):
                 results = [x['extracted'] for x in aggregated_archive['rbt'] if isinstance(x, dict) and x.get('extracted')]
@@ -2221,7 +2261,7 @@ def api_backup_reports():
                     original_history = controller.rbt_history
                     controller.rbt_history = aggregated_archive['rbt']
                     try:
-                        controller._save_rbt_report(results, finalize=True)
+                        controller._save_rbt_report(results, finalize=True, target_location="all", custom_email=custom_email)
                     finally:
                         controller.rbt_history = original_history
 
@@ -2233,7 +2273,7 @@ def api_backup_reports():
                     original_history = controller.scheduling_history
                     controller.scheduling_history = aggregated_archive['scheduling']
                     try:
-                        controller._save_scheduling_report()
+                        controller._save_scheduling_report(custom_email=custom_email)
                     finally:
                         controller.scheduling_history = original_history
 
@@ -2247,7 +2287,6 @@ def api_backup_reports():
 
     threading.Thread(target=backup_task).start()
     return jsonify({"status": "success", "msg": "Generating backup reports..."})
-
 @app.route('/api/send_daily_reports', methods=['POST'])
 def api_send_daily_reports():
     date_str = request.json.get('date', datetime.now().strftime('%Y-%m-%d'))
@@ -5371,7 +5410,7 @@ class UnifiedAuditController:
                 time.sleep(0.1)
             except: pass
 
-    def _save_rbt_report(self, results, finalize=False, target_location="all"):
+    def _save_rbt_report(self, results, finalize=False, target_location="all", custom_email=None):
         if not results: return
         try:
             # Create working copy from provided results
@@ -5482,16 +5521,19 @@ class UnifiedAuditController:
                                     })
 
                         # Recipients and Delivery
-                        recipients = REPORT_RECEIVERS.copy()
-                        managers = SITE_MANAGERS.get(site, [])
-                        if not managers:
-                            norm_loc = str(site).replace(" ", "").upper()
-                            for k, v in SITE_MANAGERS.items():
-                                if str(k).replace(" ", "").upper() == norm_loc:
-                                    managers = v; break
-                        if isinstance(managers, str): managers = [managers]
-                        for m in managers:
-                            if m and m.strip() and m not in recipients: recipients.append(m.strip())
+                        if custom_email:
+                            recipients = [custom_email]
+                        else:
+                            recipients = REPORT_RECEIVERS.copy()
+                            managers = SITE_MANAGERS.get(site, [])
+                            if not managers:
+                                norm_loc = str(site).replace(" ", "").upper()
+                                for k, v in SITE_MANAGERS.items():
+                                    if str(k).replace(" ", "").upper() == norm_loc:
+                                        managers = v; break
+                            if isinstance(managers, str): managers = [managers]
+                            for m in managers:
+                                if m and m.strip() and m not in recipients: recipients.append(m.strip())
 
                         drive_link = upload_to_drive_global(fn)
 
@@ -6482,39 +6524,14 @@ class UnifiedAuditController:
         # Day rollover check
         today_str = getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))
         if self.last_run_date and self.last_run_date != today_str:
-            self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Restarting script for clean session...", "warning")
+            self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Performing Session Reset for new run...", "info")
             self.last_run_date = today_str
+            self.bcba_history = []
+            self.rbt_history = []
+            self.scheduling_history = []
             self._save_session()
             cleanup_browsers(kill_all=True)
-
-            # --- DAILY RESTART SEQUENCE ---
-            print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            if os.name == 'nt':
-                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-                if os.path.exists("update.bat"):
-                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                    os.system("update.bat")
-            else:
-                os.system("pkill -f cloudflared")
-                if os.path.exists("update.sh"):
-                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                    os.system("bash update.sh")
-
-            time.sleep(2)
-
-            print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
-            if os.name == 'nt':
-                import ctypes
-                import subprocess
-                
-                cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
-                subprocess.Popen(cmd, shell=True)
-                
-                # Wait a moment for it to spawn, then kill this process and window
-                time.sleep(2)
-                os._exit(0)
-            else:
-                os.execl(sys.executable, sys.executable, *sys.argv)
+            self.log_bcba("Session Memory Cleared. Ready.", "success")
 
         self.last_run_date = today_str
         self._save_session()
@@ -7900,39 +7917,14 @@ class UnifiedAuditController:
         # Day rollover check
         today_str = getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))
         if self.last_run_date and self.last_run_date != today_str:
-            self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Restarting script for clean session...", "warning")
+            self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Performing Session Reset for new run...", "info")
             self.last_run_date = today_str
+            self.bcba_history = []
+            self.rbt_history = []
+            self.scheduling_history = []
             self._save_session()
             cleanup_browsers(kill_all=True)
-
-            # --- DAILY RESTART SEQUENCE ---
-            print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            if os.name == 'nt':
-                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-                if os.path.exists("update.bat"):
-                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                    os.system("update.bat")
-            else:
-                os.system("pkill -f cloudflared")
-                if os.path.exists("update.sh"):
-                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                    os.system("bash update.sh")
-
-            time.sleep(2)
-
-            print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
-            if os.name == 'nt':
-                import ctypes
-                import subprocess
-                
-                cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
-                subprocess.Popen(cmd, shell=True)
-                
-                # Wait a moment for it to spawn, then kill this process and window
-                time.sleep(2)
-                os._exit(0)
-            else:
-                os.execl(sys.executable, sys.executable, *sys.argv)
+            self.log_bcba("Session Memory Cleared. Ready.", "success")
 
         self.last_run_date = today_str
         self._save_session()
@@ -7953,39 +7945,14 @@ class UnifiedAuditController:
         # Day rollover check
         today_str = getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))
         if self.last_run_date and self.last_run_date != today_str:
-            self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Restarting script for clean session...", "warning")
+            self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Performing Session Reset for new run...", "info")
             self.last_run_date = today_str
+            self.bcba_history = []
+            self.rbt_history = []
+            self.scheduling_history = []
             self._save_session()
             cleanup_browsers(kill_all=True)
-
-            # --- DAILY RESTART SEQUENCE ---
-            print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            if os.name == 'nt':
-                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-                if os.path.exists("update.bat"):
-                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                    os.system("update.bat")
-            else:
-                os.system("pkill -f cloudflared")
-                if os.path.exists("update.sh"):
-                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                    os.system("bash update.sh")
-
-            time.sleep(2)
-
-            print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
-            if os.name == 'nt':
-                import ctypes
-                import subprocess
-                
-                cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
-                subprocess.Popen(cmd, shell=True)
-                
-                # Wait a moment for it to spawn, then kill this process and window
-                time.sleep(2)
-                os._exit(0)
-            else:
-                os.execl(sys.executable, sys.executable, *sys.argv)
+            self.log_bcba("Session Memory Cleared. Ready.", "success")
 
         self.last_run_date = today_str
         self._save_session()
@@ -8014,39 +7981,14 @@ class UnifiedAuditController:
         # Day rollover check
         today_str = getattr(self, 'audit_date', datetime.now().strftime('%Y-%m-%d'))
         if self.last_run_date and self.last_run_date != today_str:
-            self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Restarting script for clean session...", "warning")
+            self.log_bcba(f"Day rolled over ({self.last_run_date} -> {today_str}). Performing Session Reset for new run...", "info")
             self.last_run_date = today_str
+            self.bcba_history = []
+            self.rbt_history = []
+            self.scheduling_history = []
             self._save_session()
             cleanup_browsers(kill_all=True)
-
-            # --- DAILY RESTART SEQUENCE ---
-            print(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
-            if os.name == 'nt':
-                os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
-                if os.path.exists("update.bat"):
-                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                    os.system("update.bat")
-            else:
-                os.system("pkill -f cloudflared")
-                if os.path.exists("update.sh"):
-                    print(Fore.YELLOW + ">>> Fetching latest script from source...")
-                    os.system("bash update.sh")
-
-            time.sleep(2)
-
-            print(Fore.YELLOW + ">>> Launching new terminal window and shutting down current session...")
-            if os.name == 'nt':
-                import ctypes
-                import subprocess
-                
-                cmd = f'start "Audit Bot Server [{today_str}]" cmd /c "{sys.executable} {" ".join(sys.argv)}"'
-                subprocess.Popen(cmd, shell=True)
-                
-                # Wait a moment for it to spawn, then kill this process and window
-                time.sleep(2)
-                os._exit(0)
-            else:
-                os.execl(sys.executable, sys.executable, *sys.argv)
+            self.log_bcba("Session Memory Cleared. Ready.", "success")
 
         self.last_run_date = today_str
         self._save_session()
@@ -8102,7 +8044,7 @@ class UnifiedAuditController:
         except Exception as e:
             self.log_rbt(f"[SCHEDULING] Error: {e}", "error")
 
-    def _save_scheduling_report(self):
+    def _save_scheduling_report(self, custom_email=None):
         try:
             # Collect results from history (filter for scheduling items)
             results = []
@@ -8168,17 +8110,20 @@ class UnifiedAuditController:
                 drive_link = upload_to_drive_global(fn)
 
                 # Determine Recipients
-                mgrs = SITE_MANAGERS.get(site, [])
-                if not mgrs:
-                    # Robust Fallback
-                    norm_loc = str(site).replace(" ", "").upper()
-                    for k, v in SITE_MANAGERS.items():
-                        if str(k).replace(" ", "").upper() == norm_loc:
-                            mgrs = v
-                            break
+                if custom_email:
+                    recipients = [custom_email]
+                else:
+                    mgrs = SITE_MANAGERS.get(site, [])
+                    if not mgrs:
+                        # Robust Fallback
+                        norm_loc = str(site).replace(" ", "").upper()
+                        for k, v in SITE_MANAGERS.items():
+                            if str(k).replace(" ", "").upper() == norm_loc:
+                                mgrs = v
+                                break
 
-                if isinstance(mgrs, str): mgrs = [mgrs]
-                recipients = REPORT_RECEIVERS + list(mgrs)
+                    if isinstance(mgrs, str): mgrs = [mgrs]
+                    recipients = REPORT_RECEIVERS + list(mgrs)
 
                 # Send Email
                 if recipients:
@@ -8478,34 +8423,69 @@ def smart_scheduler():
             except: pass
             
             # --- AUTO-RESTART LOGIC ---
-            global_log(Fore.MAGENTA + f">>> [SCHEDULER] Audit for {logical_date} completed. Restarting application for fresh session...")
-            time.sleep(5)
-            
-            if os.name == 'nt':
-                import ctypes
-                import subprocess
-                
-                # Calculate the NEXT logical date for the new window title
-                target_dt_next = now.replace(hour=22, minute=30, second=0, microsecond=0)
-                if current_m >= target_time_minutes:
-                    target_dt_next += timedelta(days=1)
-                
-                next_logical_date = target_dt_next.strftime("%Y-%m-%d")
-                new_title = f"Audit Bot Server [{next_logical_date}]"
-                
-                # Launch new window
-                cmd = f'start "{new_title}" cmd /c python "{sys.argv[0]}"'
-                subprocess.Popen(cmd, shell=True)
-                
-                # Wait a moment for it to spawn, then kill this process and window
-                time.sleep(2)
-                
-                # This explicitly kills the current console window host
-                os._exit(0)
-            else:
-                # Linux rollover
-                os.execl(sys.executable, sys.executable, *sys.argv)
+            # Check restart lock to prevent infinite looping
+            restart_lock_file = os.path.join(BASE_FOLDER, "restart_lock.json")
+            skip_restart = False
+            if os.path.exists(restart_lock_file):
+                try:
+                    with open(restart_lock_file, 'r') as f:
+                        lock_data = json.load(f)
+                        last_restart_ts = lock_data.get('timestamp', 0)
+                        if time.time() - last_restart_ts < 300: # 5 minutes
+                            skip_restart = True
+                except: pass
 
+            if skip_restart:
+                global_log(Fore.RED + ">>> [SCHEDULER] Safety Lock: A restart was attempted less than 5 minutes ago. Aborting auto-restart to prevent infinite loop.", "error")
+            else:
+                # Save new restart timestamp
+                try:
+                    with open(restart_lock_file, 'w') as f:
+                        json.dump({'timestamp': time.time()}, f)
+                except: pass
+
+                global_log(Fore.MAGENTA + f">>> [SCHEDULER] Audit for {logical_date} completed. Restarting application for fresh session...")
+                time.sleep(2)
+
+                global_log(Fore.YELLOW + ">>> Terminating active Cloudflare tunnels...")
+                if os.name == 'nt':
+                    os.system("taskkill /F /IM cloudflared.exe >nul 2>&1")
+                    if os.path.exists("update.bat"):
+                        global_log(Fore.YELLOW + ">>> Fetching latest script from source...")
+                        os.system("update.bat")
+                else:
+                    os.system("pkill -f cloudflared")
+                    if os.path.exists("update.sh"):
+                        global_log(Fore.YELLOW + ">>> Fetching latest script from source...")
+                        os.system("bash update.sh")
+
+                time.sleep(5)
+
+                if os.name == 'nt':
+                    import ctypes
+                    import subprocess
+
+                    # Calculate the NEXT logical date for the new window title
+                    target_dt_next = now.replace(hour=22, minute=30, second=0, microsecond=0)
+                    if current_m >= target_time_minutes:
+                        target_dt_next += timedelta(days=1)
+
+                    next_logical_date = target_dt_next.strftime("%Y-%m-%d")
+                    new_title = f"Audit Bot Server [{next_logical_date}]"
+
+                    # Launch new window using cmd /k so it doesn't instantly close on a crash
+                    global_log(Fore.GREEN + ">>> Launching new terminal window and shutting down current session...")
+                    cmd = f'start "{new_title}" cmd /k python "{sys.argv[0]}"'
+                    subprocess.Popen(cmd, shell=True)
+
+                    # Wait a moment for it to spawn, then kill this process and window
+                    time.sleep(2)
+
+                    # This explicitly kills the current console window host
+                    os._exit(0)
+                else:
+                    # Linux rollover
+                    os.execl(sys.executable, sys.executable, *sys.argv)
         else:
             # Audit has already run for this logical date. Calculate sleep until next target.
             sleep_seconds = (target_dt - now).total_seconds()
