@@ -5896,17 +5896,15 @@ class UnifiedAuditController:
                             driver.switch_to.default_content()
 
                             if is_checked == "true":
-                                self.log_rbt("[CR Bot] Checkmark detected! Verifying token state...", 'success')
-                                time.sleep(2.5)
-                                # Force app to recognize the token
-                                driver.execute_script("""
-                                    var el = document.getElementById("g-recaptcha-response");
-                                    if(el) {
-                                        el.dispatchEvent(new Event('change', { bubbles: true }));
-                                        el.dispatchEvent(new Event('input', { bubbles: true }));
-                                    }
-                                """)
+                                self.log_rbt("[CR Bot] Checkmark detected! Submitting...", 'success')
                                 time.sleep(1.0)
+                                # Ensure password is still filled before submitting
+                                try:
+                                    pass_field = driver.find_element(By.ID, "Password")
+                                    if not pass_field.get_attribute("value"):
+                                        pass_field.send_keys(CR_PASS)
+                                except: pass
+
                                 # FORCE SUBMIT: Click the login button again to advance
                                 try:
                                     submit_btn = driver.find_element(By.CSS_SELECTOR, "button[type='submit']")
