@@ -162,8 +162,38 @@ try:
 except Exception as e:
     print(f">>> Error initializing database tables: {e}")
 
-# --- BROWSER CLEANUP ---
-# (Duplicate removed - using psutil-based version below)
+# --- BROWSER CLEANUP & DRIVER HARDENING HELPERS ---
+import socket
+
+def kill_orphan_chrome():
+    """Kill any lingering chrome/chromedriver processes before relaunching."""
+    for proc in psutil.process_iter(['pid', 'name']):
+        try:
+            name = (proc.info['name'] or '').lower()
+            if name in ('chrome.exe', 'chromedriver.exe', 'undetected_chromedriver.exe'):
+                proc.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+    time.sleep(2)  # Allow OS to release ports
+
+def clean_profile_locks(user_data_dir):
+    """Remove Chrome singleton lock files that prevent reuse of a user data directory."""
+    for pattern in ['**/SingletonLock', '**/SingletonCookie', '**/SingletonSocket']:
+        for lock_file in glob.glob(os.path.join(user_data_dir, pattern), recursive=True):
+            try:
+                os.remove(lock_file)
+            except OSError:
+                pass
+
+def wait_for_port_free(port, timeout=15):
+    """Block until the given TCP port is no longer in use, or timeout expires."""
+    start = time.time()
+    while time.time() - start < timeout:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if s.connect_ex(('127.0.0.1', port)) != 0:
+                return True  # Port is free
+        time.sleep(1)
+    return False  # Still occupied after timeout
 
 # LOAD CREDENTIALS
 ENV_FILE = os.path.join(SCRIPT_DIR, "env.json")
@@ -4902,17 +4932,19 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
 
     try:
         for idx, row in df_chunk.iterrows():
-            try:
+            res = {'Id': row.get('Id', 'Unknown')}  # Safety init before retry loop
+            for _sched_attempt in range(3):  # up to 2 retries (3 total attempts)
+              try:
                 client_id_raw = str(row.get('ClientId')).strip()
                 if not client_id_raw or client_id_raw.lower() == 'nan' or client_id_raw == 'None':
-                    continue # Silently skip empty rows
+                    break  # Silently skip empty rows
 
                 client_id = client_id_raw.split('.')[0]
                 map_data = mapping.get(client_id)
 
                 if not map_data:
                     w_log(f"Client ID {client_id} not found in map. Skipping.", "warning")
-                    continue
+                    break
 
                 name = map_data['name']
 
@@ -5109,6 +5141,12 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                 # Screenshot on Missing
                 if not note_found:
                     try:
+                        # Click SOAP Notes subtab to ensure the correct view is captured
+                        try:
+                            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "a[data-tab='SOAPNotes']"))).click()
+                            time.sleep(1)
+                        except Exception as tab_e:
+                            w_log(f"SOAP Notes tab click failed (screenshot may show wrong view): {tab_e}", "warning")
                         driver.execute_script("window.scrollTo(0, 0);")
                         fname = f"sched_missing_{row.get('Id')}_{int(time.time())}.png"
                         path = os.path.join(SCREENSHOT_DIR, fname)
@@ -5192,10 +5230,21 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                 with progress_counter.get_lock():
                     progress_counter.value += 1
 
-            except Exception as e:
-                w_log(f"Row Error on ID {res.get('Id', 'Unknown')}: {e}", "error")
-                try: driver.get("https://secure.datafinch.com")
-                except: initialize_driver()
+                break  # Row processed successfully — exit retry loop
+
+              except Exception as e:
+                if _sched_attempt < 2:
+                    w_log(f"Row {res.get('Id', 'Unknown')} failed (attempt {_sched_attempt + 1}): {e}. Retrying in 3s...", "warning")
+                    time.sleep(3)
+                    try:
+                        driver.refresh()
+                    except Exception:
+                        initialize_driver()
+                    time.sleep(2)
+                else:
+                    w_log(f"Row Error on ID {res.get('Id', 'Unknown')}: {e}", "error")
+                    try: driver.get("https://secure.datafinch.com")
+                    except: initialize_driver()
 
     except Exception as e:
         w_log(f"Worker Crash: {e}", "error")
@@ -5825,12 +5874,17 @@ class UnifiedAuditController:
 
         # Attempt 1: Standard Profile
         try:
+            kill_orphan_chrome()
+            clean_profile_locks(BOT_PROFILE)
+            wait_for_port_free(9222)
             self.driver = create_driver(clean_profile=False)
         except Exception as e:
             self.log_bcba(f"Driver Crash with Profile (Attempt 1): {e}", "warning")
             try:
                 # Attempt 2: Clean Profile (Corruption Recovery)
                 self.log_bcba("Retrying with TEMPORARY profile...", "warning")
+                kill_orphan_chrome()
+                wait_for_port_free(9222)
                 self.driver = create_driver(clean_profile=True)
             except Exception as e2:
                 self.log_bcba(f"Critical Driver Failure: {e2}", "error")
