@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analytics Scorecard</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg-dark: #0b0f1a;
+            --bg-card: #161e2d;
+            --text-main: #f1f5f9;
+            --text-muted: #94a3b8;
+            --primary: #3b82f6;
+            --success: #10b981;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+            --border: rgba(255, 255, 255, 0.08);
+        }
+
+        body { 
+            font-family: 'Inter', sans-serif; 
+            background: var(--bg-dark); 
+            color: var(--text-main); 
+            margin: 0; 
+            padding: 30px; 
+        }
+
+        .control-group { 
+            background: var(--bg-card); 
+            border-radius: 12px; 
+            padding: 20px; 
+            border: 1px solid var(--border); 
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+
+        h3 { 
+            margin: 0 0 15px 0; 
+            font-size: 0.85rem; 
+            text-transform: uppercase; 
+            letter-spacing: 0.1em; 
+            color: var(--text-muted); 
+            border-bottom: 1px solid var(--border); 
+            padding-bottom: 10px; 
+        }
+        
+        .badge { padding: 4px 10px; border-radius: 20px; font-size: 0.7rem; font-weight: 700; text-transform: uppercase; border: 1px solid; }
+        .badge-risk-1 { background: rgba(16, 185, 129, 0.1); color: var(--success); border-color: rgba(16, 185, 129, 0.2); }
+        .badge-risk-5 { background: rgba(239, 68, 68, 0.1); color: var(--danger); border-color: rgba(239, 68, 68, 0.2); }
+    </style>
+</head>
+<body>
+
+    <div style="max-width: 1200px; margin: 0 auto; width: 100%;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 25px;">
+            <h2 style="margin:0; color: white;">Provider Performance Scorecard</h2>
+            <div style="background:var(--bg-card); padding:10px 20px; border-radius:8px; border:1px solid var(--border);">
+                <span style="color:var(--text-muted); font-size:0.7rem; text-transform:uppercase; font-weight:700;">Global Health Score</span>
+                <div id="healthScore" style="font-size:1.5rem; font-weight:800; color:var(--success);">--%</div>
+            </div>
+        </div>
+        
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 25px; margin-bottom: 25px;">
+            <div class="control-group" style="height: fit-content;">
+                <h3>Top Failing RBTs (Risk 4+)</h3>
+                <div id="topRBTs"><div style="color:var(--text-muted); font-size:0.8rem;">Loading data...</div></div>
+            </div>
+            <div class="control-group">
+                <h3>Session Risk Distribution</h3>
+                <div style="height: 300px; position: relative;">
+                    <canvas id="riskChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <h3>CPT Code Failure Rates</h3>
+            <div id="topCPTs" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 15px;">
+                <div style="color:var(--text-muted); font-size:0.8rem;">Loading data...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let chart = null;
+
+        function loadAnalytics() {
+            // In the future, this can fetch from a longer history database.
+            // For now, we will query the live stream data or a specific endpoint if needed.
+            // Simulating empty data load since backend needs an endpoint to serve history stats.
+            
+            const providers = {};
+            const cpts = {};
+            const riskLevels = { 1:0, 2:0, 3:0, 4:0, 5:0 };
+            
+            const score = 0;
+            const healthEl = document.getElementById('healthScore');
+            healthEl.innerText = score + "%";
+            healthEl.style.color = 'var(--text-muted)';
+            
+            const ctx = document.getElementById('riskChart').getContext('2d');
+            chart = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['Risk 1', 'Risk 2', 'Risk 3', 'Risk 4', 'Risk 5'],
+                    datasets: [{
+                        data: Object.values(riskLevels),
+                        backgroundColor: ['#10b981', '#34d399', '#f59e0b', '#f87171', '#ef4444'],
+                        borderWidth: 0
+                    }]
+                },
+                options: { maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { color: '#94a3b8' } } } }
+            });
+            
+            document.getElementById('topRBTs').innerHTML = '<div style="color:var(--text-muted); font-size:0.8rem;">Awaiting Historical Data...</div>';
+            document.getElementById('topCPTs').innerHTML = '<div style="color:var(--text-muted); font-size:0.8rem;">Awaiting Historical Data...</div>';
+        }
+
+        window.onload = loadAnalytics;
+    </script>
+</body>
+</html>

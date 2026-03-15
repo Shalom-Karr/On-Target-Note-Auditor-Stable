@@ -1160,6 +1160,7 @@ def index():
                     <a class="tab active" onclick="switchTab('bcba', this)">BCBA</a>
                     <a class="tab" onclick="switchTab('rbt', this)">RBT</a>
                     <a class="tab" onclick="switchTab('scheduling', this)">Scheduling</a>
+                    <a class="tab" onclick="switchTab('analytics', this)">📈 Analytics</a>
                     <a class="tab" onclick="switchTab('history', this)">📜 History</a>
                     <a class="tab" onclick="switchTab('settings', this)">⚙️ Settings</a>
                     <a class="tab" onclick="switchTab('logs', this)">Logs</a>
@@ -1279,6 +1280,7 @@ def index():
             <iframe id="frame-bcba" src="/view/bcba" class="active"></iframe>
             <iframe id="frame-rbt" src="/view/rbt"></iframe>
             <iframe id="frame-scheduling" src="/view/scheduling"></iframe>
+            <iframe id="frame-analytics" src="/view/analytics"></iframe>
             <iframe id="frame-history" src="/view/history"></iframe>
             <iframe id="frame-settings" src="/view/settings"></iframe>
             <iframe id="frame-logs" src="/view/logs"></iframe>
@@ -1485,6 +1487,10 @@ def view_rbt():
 @app.route('/view/scheduling')
 def view_scheduling():
     return render_template("dashboard_scheduling.html")
+
+@app.route('/view/analytics')
+def view_analytics():
+    return render_template("dashboard_analytics.html")
 
 
 @app.route('/view/settings')
