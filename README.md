@@ -7,6 +7,7 @@ This is the main repository for the automated CentralReach and Ensora clinical a
 ### 1. Requirements
 - Python `https://www.python.org/downloads/` Use the standalone Installer for Fastest
 - Google Chrome installed on the host machine. `https://www.google.com/intl/en_uk/chrome/dr/download/`
+- Service Account JSON file
 - Valid credentials in `env.json` (see below).
 
 ### 2. Environment Configuration (`env.json`)
