@@ -2,6 +2,7 @@
 
 ## [2026-03-15]
 ### Added
+- Added `import ssl` and `ssl._create_default_https_context = ssl._create_unverified_context` to system initialization block so Chrome/ChromeDriver downloads succeed in environments with SSL certificate verification issues
 - New `last_completion_date` field in `/api/get_status` — queries the database to confirm when the most recent audit actually completed with data (vs `last_run_date` which only means the bot was triggered)
 - New `/api/schedule_check` endpoint that queries `audit_history.db` to check if today's audit has already completed for the current logical date
 - Smart scheduler in `audit_ui.html` that checks the database before triggering — skips runs when data already exists

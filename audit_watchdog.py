@@ -117,7 +117,7 @@ def get_time_until_target():
     """Returns a human-readable string of time remaining until 10:30 PM tonight."""
     now = datetime.now()
     target = now.replace(hour=22, minute=30, second=0, microsecond=0)
-    if target <= now:
+    if target < now:
         target += timedelta(days=1)
     diff = target - now
     hours = int(diff.total_seconds() // 3600)
