@@ -46,6 +46,18 @@ from bs4 import BeautifulSoup
 
 # SELENIUM AUTOMATION
 import undetected_chromedriver as uc
+import logging
+
+# Suppress undetected_chromedriver spam (version_main warnings and WinError 6 on exit)
+logging.getLogger('undetected_chromedriver').setLevel(logging.CRITICAL)
+_original_uc_del = uc.Chrome.__del__
+def _safe_uc_del(self):
+    try:
+        _original_uc_del(self)
+    except Exception:
+        pass
+uc.Chrome.__del__ = _safe_uc_del
+
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -3708,7 +3720,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
                         if os.name == 'nt' and service: service.creationflags = subprocess.CREATE_NO_WINDOW
 
-                        driver = uc.Chrome(options=options)
+                        driver = uc.Chrome(options=options, version_main=146)
 
                         # --- AGGRESSIVE RESOURCE BLOCKING VIA CDP ---
                         try:
@@ -4533,7 +4545,7 @@ class CatalystMapper:
                     time.sleep(2)
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
-            self.driver = uc.Chrome(options=options)
+            self.driver = uc.Chrome(options=options, version_main=146)
             wait = WebDriverWait(self.driver, 45)
 
             # Login
@@ -4630,7 +4642,7 @@ class CatalystMapper:
 
             service = Service(DRIVER_PATH)
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
-            self.driver = uc.Chrome(options=options)
+            self.driver = uc.Chrome(options=options, version_main=146)
             wait = WebDriverWait(self.driver, 20)
 
             # Login
@@ -4778,7 +4790,7 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
         service = Service(driver_path)
         if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
 
-        driver = uc.Chrome(options=options)
+        driver = uc.Chrome(options=options, version_main=146)
         wait = WebDriverWait(driver, 30)
 
         # Login
@@ -4799,7 +4811,11 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
     try:
         for idx, row in df_chunk.iterrows():
             try:
-                client_id = str(row.get('ClientId')).split('.')[0]
+                client_id_raw = str(row.get('ClientId')).strip()
+                if not client_id_raw or client_id_raw.lower() == 'nan' or client_id_raw == 'None':
+                    continue # Silently skip empty rows
+
+                client_id = client_id_raw.split('.')[0]
                 map_data = mapping.get(client_id)
 
                 if not map_data:
@@ -6168,7 +6184,7 @@ class UnifiedAuditController:
         if os.name == 'nt':
              service.creationflags = subprocess.CREATE_NO_WINDOW
 
-        driver = uc.Chrome(options=options)
+        driver = uc.Chrome(options=options, version_main=146)
 
         driver.set_page_load_timeout(90)
         wait = WebDriverWait(driver, 45)
