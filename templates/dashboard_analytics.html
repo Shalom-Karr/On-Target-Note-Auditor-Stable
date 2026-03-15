@@ -86,35 +86,73 @@
         let chart = null;
 
         function loadAnalytics() {
-            // In the future, this can fetch from a longer history database.
-            // For now, we will query the live stream data or a specific endpoint if needed.
-            // Simulating empty data load since backend needs an endpoint to serve history stats.
-            
-            const providers = {};
-            const cpts = {};
-            const riskLevels = { 1:0, 2:0, 3:0, 4:0, 5:0 };
-            
-            const score = 0;
-            const healthEl = document.getElementById('healthScore');
-            healthEl.innerText = score + "%";
-            healthEl.style.color = 'var(--text-muted)';
-            
-            const ctx = document.getElementById('riskChart').getContext('2d');
-            chart = new Chart(ctx, {
-                type: 'doughnut',
-                data: {
-                    labels: ['Risk 1', 'Risk 2', 'Risk 3', 'Risk 4', 'Risk 5'],
-                    datasets: [{
-                        data: Object.values(riskLevels),
-                        backgroundColor: ['#10b981', '#34d399', '#f59e0b', '#f87171', '#ef4444'],
-                        borderWidth: 0
-                    }]
-                },
-                options: { maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { color: '#94a3b8' } } } }
-            });
-            
-            document.getElementById('topRBTs').innerHTML = '<div style="color:var(--text-muted); font-size:0.8rem;">Awaiting Historical Data...</div>';
-            document.getElementById('topCPTs').innerHTML = '<div style="color:var(--text-muted); font-size:0.8rem;">Awaiting Historical Data...</div>';
+            fetch('/api/analytics/data')
+                .then(r => r.json())
+                .then(data => {
+                    if(data.error) {
+                        console.error("Analytics Error:", data.error);
+                        return;
+                    }
+                    
+                    // Health Score
+                    const score = data.health_score || 0;
+                    const healthEl = document.getElementById('healthScore');
+                    healthEl.innerText = score + "%";
+                    healthEl.style.color = score >= 90 ? 'var(--success)' : (score >= 70 ? 'var(--warning)' : 'var(--danger)');
+                    
+                    // Risk Chart
+                    const risks = data.risks || { 1:0, 2:0, 3:0, 4:0, 5:0 };
+                    const ctx = document.getElementById('riskChart').getContext('2d');
+                    if(chart) chart.destroy();
+                    chart = new Chart(ctx, {
+                        type: 'doughnut',
+                        data: {
+                            labels: ['Risk 1', 'Risk 2', 'Risk 3', 'Risk 4', 'Risk 5'],
+                            datasets: [{
+                                data: [risks[1]||0, risks[2]||0, risks[3]||0, risks[4]||0, risks[5]||0],
+                                backgroundColor: ['#10b981', '#34d399', '#f59e0b', '#f87171', '#ef4444'],
+                                borderWidth: 0
+                            }]
+                        },
+                        options: { maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { color: '#94a3b8' } } } }
+                    });
+                    
+                    // Top RBTs
+                    const rbts = data.top_rbts || [];
+                    let rbtHtml = '';
+                    if(rbts.length === 0) {
+                        rbtHtml = '<div style="color:var(--text-muted); font-size:0.8rem;">No high-risk failures found.</div>';
+                    } else {
+                        rbtHtml = rbts.map(r => `
+                            <div style="display:flex; justify-content:space-between; align-items:center; padding: 8px 0; border-bottom: 1px solid var(--border);">
+                                <span style="font-weight: 500; font-size:0.85rem;">${r.name}</span>
+                                <span class="badge badge-risk-5">${r.fails} Fails</span>
+                            </div>
+                        `).join('');
+                    }
+                    document.getElementById('topRBTs').innerHTML = rbtHtml;
+                    
+                    // CPT Rates
+                    const cpts = data.cpt_rates || [];
+                    let cptHtml = '';
+                    if(cpts.length === 0) {
+                        cptHtml = '<div style="color:var(--text-muted); font-size:0.8rem;">No failures found for any CPT codes.</div>';
+                    } else {
+                        cptHtml = cpts.map(c => `
+                            <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border); padding: 12px; border-radius: 8px;">
+                                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 5px;">
+                                    <strong style="color:var(--primary); font-size:1.1rem; font-family:monospace;">${c.code}</strong>
+                                    <span style="color:${c.rate > 20 ? 'var(--danger)' : 'var(--warning)'}; font-weight:bold; font-size:0.9rem;">${c.rate}% Fail</span>
+                                </div>
+                                <div style="font-size:0.75rem; color:var(--text-muted);">
+                                    ${c.fails} fails out of ${c.total} audits
+                                </div>
+                            </div>
+                        `).join('');
+                    }
+                    document.getElementById('topCPTs').innerHTML = cptHtml;
+                })
+                .catch(e => console.error("Failed to load analytics", e));
         }
 
         window.onload = loadAnalytics;

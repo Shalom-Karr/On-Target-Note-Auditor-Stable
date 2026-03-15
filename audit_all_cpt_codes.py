@@ -1760,6 +1760,73 @@ def api_history_list():
     except Exception as e:
         return jsonify({"error": str(e)})
 
+@app.route('/api/analytics/data')
+def api_analytics_data():
+    try:
+        all_files = glob.glob(os.path.join(HISTORY_DIR, "*.json"))
+        all_files.sort(key=os.path.getmtime, reverse=True)
+        # Process the last 30 runs for analytics to prevent huge load times
+        target_files = all_files[:30]
+        
+        risks = {1:0, 2:0, 3:0, 4:0, 5:0}
+        rbts_failing = {}
+        cpt_failing = {}
+        cpt_total = {}
+        total_records = 0
+        passed_records = 0
+        
+        for fpath in target_files:
+            try:
+                with open(fpath, 'r', encoding='utf-8') as f:
+                    raw_data = f.read()
+                    raw_data = re.sub(r'\bNaN\b', 'null', raw_data)
+                    data = json.loads(raw_data)
+                    rbt_logs = data.get('rbt', [])
+                    for log in rbt_logs:
+                        if isinstance(log, dict) and log.get('extracted'):
+                            item = log['extracted']
+                            risk = int(item.get('Risk_Level', 0))
+                            provider = f"{item.get('ProviderFirstName', '')} {item.get('ProviderLastName', '')}".strip()
+                            cpt = item.get('ProcedureCode', 'Unknown')
+                            
+                            total_records += 1
+                            if risk <= 2: passed_records += 1
+                            if 1 <= risk <= 5: risks[risk] += 1
+                            
+                            cpt_total[cpt] = cpt_total.get(cpt, 0) + 1
+                            
+                            if risk >= 4:
+                                if provider: rbts_failing[provider] = rbts_failing.get(provider, 0) + 1
+                                cpt_failing[cpt] = cpt_failing.get(cpt, 0) + 1
+            except:
+                pass
+                
+        # Sort RBTs
+        top_rbts = sorted(rbts_failing.items(), key=lambda x: x[1], reverse=True)[:10]
+        top_rbts_formatted = [{"name": r[0], "fails": r[1]} for r in top_rbts]
+        
+        # Format CPTs
+        cpt_rates = []
+        for cpt, total in cpt_total.items():
+            fails = cpt_failing.get(cpt, 0)
+            rate = round((fails / total) * 100, 1) if total > 0 else 0
+            if fails > 0:
+                cpt_rates.append({"code": cpt, "fails": fails, "rate": rate, "total": total})
+                
+        cpt_rates = sorted(cpt_rates, key=lambda x: x["fails"], reverse=True)[:15]
+        
+        health_score = round((passed_records / total_records) * 100, 1) if total_records > 0 else 100
+        
+        return jsonify({
+            "risks": risks,
+            "top_rbts": top_rbts_formatted,
+            "cpt_rates": cpt_rates,
+            "health_score": health_score,
+            "total_records": total_records
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)})
+
 @app.route('/api/history/load/<filename>')
 def api_history_load(filename):
     try:
