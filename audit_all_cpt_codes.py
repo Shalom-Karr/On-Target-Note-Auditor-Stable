@@ -1167,18 +1167,9 @@ def index():
             </div>
             <div style="display:flex; align-items:center; gap:20px;">
                 <div style="display:flex; flex-direction:column; align-items:flex-end;">
-                    <div style="font-size:0.6rem; color:#94a3b8; font-weight:700; margin-bottom:2px;">EMERGENCY REPORT</div>
+                    <div style="font-size:0.6rem; color:#94a3b8; font-weight:700; margin-bottom:2px;">BACKUP REPORTS</div>
                     <div style="display:flex; gap:5px; align-items:center;">
-                        <select id="forceLoc" class="form-control" style="max-width: 120px;">
-                            <option value="all">All Locations</option>
-                            {{ site_options|safe }}
-                        </select>
-                        <select id="forceType" class="form-control">
-                            <option value="both">All Reports</option>
-                            <option value="rbt">RBT Only</option>
-                            <option value="bcba">BCBA Only</option>
-                        </select>
-                        <button class="btn-all" onclick="forceReport()" style="background:#eab308; padding:0 10px; font-size:0.7rem;">⚠️ SEND</button>
+                        <button class="btn-all" onclick="openBackupModal()" style="background:#eab308; padding:0 15px; font-size:0.7rem;">🗂️ GENERATE</button>
                     </div>
                 </div>
                 <div style="display:flex; flex-direction:column; align-items:flex-end;">
@@ -1252,6 +1243,38 @@ def index():
             </div>
         </div>
 
+        <!-- Backup Report Modal -->
+        <div class="modal-overlay" id="backupReportModal">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <span>🗂️ Generate Backup Reports</span>
+                    <span class="close-btn" onclick="closeBackupModal()">&times;</span>
+                </div>
+                
+                <div class="modal-section">
+                    <div class="modal-section-title">
+                        <span>Select Audit Date</span>
+                    </div>
+                    <div style="font-size: 0.8rem; color: #94a3b8; margin-bottom: 5px;">Retrieve and email reports from a specific past date:</div>
+                    <input type="date" id="backup-date" style="width: 100%; background: #0b0f1a; border: 1px solid #334155; color: white; border-radius: 4px; padding: 8px; box-sizing: border-box; margin-bottom: 15px; font-family: monospace;">
+                    
+                    <div class="modal-section-title">
+                        <span>Include Reports</span>
+                    </div>
+                    <div class="checkbox-grid">
+                        <label><input type="checkbox" id="backup-bcba" checked> BCBA Audit</label>
+                        <label><input type="checkbox" id="backup-rbt" checked> RBT Audit</label>
+                        <label><input type="checkbox" id="backup-sched" checked> Scheduling Audit</label>
+                    </div>
+                </div>
+
+                <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+                    <button class="btn-all" style="background: transparent; border: 1px solid #64748b; color: white;" onclick="closeBackupModal()">Cancel</button>
+                    <button class="btn-all" onclick="sendBackupReports()" style="background:#eab308; color:black;">⚠️ SEND BACKUP</button>
+                </div>
+            </div>
+        </div>
+
         <div class="content-area">
             <iframe id="frame-bcba" src="/view/bcba" class="active"></iframe>
             <iframe id="frame-rbt" src="/view/rbt"></iframe>
@@ -1280,6 +1303,35 @@ def index():
 
             function openModal() { document.getElementById('customRunModal').style.display = 'flex'; }
             function closeModal() { document.getElementById('customRunModal').style.display = 'none'; }
+            
+            function openBackupModal() { document.getElementById('backupReportModal').style.display = 'flex'; }
+            function closeBackupModal() { document.getElementById('backupReportModal').style.display = 'none'; }
+
+            function sendBackupReports() {
+                const date = document.getElementById('backup-date').value;
+                const bcba = document.getElementById('backup-bcba').checked;
+                const rbt = document.getElementById('backup-rbt').checked;
+                const sched = document.getElementById('backup-sched').checked;
+                
+                if (!date) return alert('Please select a target date.');
+                
+                closeBackupModal();
+                showToast("Generating Backup Reports...", "#3b82f6");
+                
+                fetch('/api/backup_reports', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        date: date,
+                        run_bcba: bcba,
+                        run_rbt: rbt,
+                        run_scheduling: sched
+                    })
+                })
+                .then(res => res.json())
+                .then(data => showToast(data.msg, data.status === 'success' ? '#22c55e' : '#ef4444'))
+                .catch(e => showToast("⚠️ Network Error. Check console.", "#ef4444"));
+            }
             
             async function handleCustomFile(input) {
                 const file = input.files[0];
@@ -1817,6 +1869,75 @@ def api_force_report():
     loc = request.json.get('location', 'all')
     success, msg = controller.force_report(rtype, target_location=loc)
     return jsonify({"status": "success" if success else "error", "msg": msg})
+
+@app.route('/api/backup_reports', methods=['POST'])
+def api_backup_reports():
+    data = request.json
+    target_date = data.get('date') # e.g. "2026-03-12"
+    run_bcba = data.get('run_bcba', True)
+    run_rbt = data.get('run_rbt', True)
+    run_scheduling = data.get('run_scheduling', True)
+
+    if not target_date:
+        return jsonify({"status": "error", "msg": "No date provided."})
+
+    def backup_task():
+        try:
+            # Find the archive file
+            pattern = os.path.join(HISTORY_DIR, f"*{target_date}*.json")
+            files = glob.glob(pattern)
+            if not files:
+                global_log(Fore.RED + f">>> [BACKUP] No history found for {target_date}.", "error")
+                return
+                
+            latest_file = max(files, key=os.path.getmtime)
+            global_log(Fore.CYAN + f">>> [BACKUP] Loading Backup: {os.path.basename(latest_file)}")
+            
+            with open(latest_file, 'r') as f:
+                archive = json.load(f)
+            
+            # Temporarily set controller audit_date for accurate report titling
+            original_date = getattr(controller, 'audit_date', None)
+            controller.audit_date = target_date
+            
+            if run_bcba and archive.get('bcba'):
+                results = [x['extracted'] for x in archive['bcba'] if isinstance(x, dict) and x.get('extracted')]
+                if results:
+                    global_log(Fore.CYAN + ">>> [BACKUP] Generating BCBA Backup Report...")
+                    controller._save_bcba_report(results)
+                    
+            if run_rbt and archive.get('rbt'):
+                results = [x['extracted'] for x in archive['rbt'] if isinstance(x, dict) and x.get('extracted')]
+                if results:
+                    global_log(Fore.CYAN + ">>> [BACKUP] Generating RBT Backup Report...")
+                    original_history = controller.rbt_history
+                    controller.rbt_history = archive['rbt']
+                    try:
+                        controller._save_rbt_report(results, finalize=True)
+                    finally:
+                        controller.rbt_history = original_history
+                        
+            if run_scheduling and archive.get('scheduling'):
+                results = [x['extracted'] for x in archive['scheduling'] if isinstance(x, dict) and x.get('extracted')]
+                if results:
+                    global_log(Fore.CYAN + ">>> [BACKUP] Generating Scheduling Backup Report...")
+                    original_history = controller.scheduling_history
+                    controller.scheduling_history = archive['scheduling']
+                    try:
+                        controller._save_scheduling_report()
+                    finally:
+                        controller.scheduling_history = original_history
+            
+            # Restore audit_date
+            if original_date: controller.audit_date = original_date
+            
+            global_log(Fore.GREEN + f">>> [BACKUP] Backup Reports for {target_date} generated and emailed.", "success")
+            
+        except Exception as e:
+            global_log(Fore.RED + f">>> [BACKUP] Backup Report Error: {e}", "error")
+
+    threading.Thread(target=backup_task).start()
+    return jsonify({"status": "success", "msg": f"Generating backup reports for {target_date}..."})
 
 @app.route('/api/send_daily_reports', methods=['POST'])
 def api_send_daily_reports():
