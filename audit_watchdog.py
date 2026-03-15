@@ -4,7 +4,8 @@ import sys
 import os
 import requests
 import shutil
-from datetime import datetime
+import sqlite3
+from datetime import datetime, timedelta
 import urllib3
 
 # Silence SSL Warnings
@@ -15,7 +16,8 @@ MAIN_SCRIPT = "audit_all_cpt_codes.py"
 DB_FILE = os.path.join("Unified_Audit_Data", "audit_history.db")
 BACKUP_DIR = os.path.join("Unified_Audit_Data", "backups")
 PUBLIC_URL = "https://audit.ontargetnotes.com"
-LOCAL_URL = "http://localhost:8000" 
+LOCAL_URL = "http://localhost:8000"
+TARGET_TIME_MINUTES = 22 * 60 + 30  # 10:30 PM
 
 def log(msg, color="white", level="INFO"):
     colors = {
@@ -102,20 +104,30 @@ def get_bot_status():
     return None
 
 def get_logical_date():
+    """Returns today's date if past 10:30 PM, otherwise yesterday's.
+    This determines which 'audit night' we're in."""
     now = datetime.now()
     current_m = now.hour * 60 + now.minute
-    target_time_minutes = 22 * 60 + 30
-    if current_m >= target_time_minutes:
-        from datetime import timedelta
+    if current_m >= TARGET_TIME_MINUTES:
         return now.strftime("%Y-%m-%d")
     else:
-        from datetime import timedelta
         return (now - timedelta(days=1)).strftime("%Y-%m-%d")
+
+def get_time_until_target():
+    """Returns a human-readable string of time remaining until 10:30 PM tonight."""
+    now = datetime.now()
+    target = now.replace(hour=22, minute=30, second=0, microsecond=0)
+    if target < now:
+        target += timedelta(days=1)
+    diff = target - now
+    hours = int(diff.total_seconds() // 3600)
+    minutes = int((diff.total_seconds() % 3600) // 60)
+    target_str = target.strftime("%m/%d %I:%M %p")
+    return f"{hours}h {minutes}m until {target_str}"
 
 def check_audit_exists(logical_date):
     """Checks audit_history.db for any audit sessions recorded on the given date.
     This is the source of truth — if rows exist, the audit actually completed."""
-    import sqlite3
     try:
         conn = sqlite3.connect(DB_FILE)
         c = conn.cursor()
@@ -160,7 +172,7 @@ def kill_duplicate_watchdogs():
 def run_scheduler():
     last_status_log = 0
     last_auto_trigger_date = None
-    target_time_minutes = 22 * 60 + 30  # 10:30 PM
+    last_scheduler_log_date = None
     WINDOW_TITLE_PREFIX = "Audit Bot Server"
     
     log(f"WATCHDOG STARTED. Monitoring Target: {PUBLIC_URL}", "green")
@@ -240,19 +252,29 @@ def run_scheduler():
             now_dt = datetime.now()
             current_m = now_dt.hour * 60 + now_dt.minute
 
-            # Only check after target time (10:30 PM)
-            if current_m >= target_time_minutes:
+            if current_m >= TARGET_TIME_MINUTES:
+                # We're past 10:30 PM — check if audit data exists for tonight
                 if last_auto_trigger_date != logical_date:
                     has_data = check_audit_exists(logical_date)
                     if not has_data:
-                        log(f"AUTO-SCHEDULE: No audit data found for {logical_date}. Triggering auto-run...", "cyan", "SCHED")
+                        log(f"[SCHEDULER] No audit data found for {logical_date}. Triggering auto-run...", "cyan", "SCHED")
                         start_main_bot(auto_run=True)
                         last_auto_trigger_date = logical_date
                         time.sleep(300)  # Wait 5 min before next cycle
                         continue
                     else:
-                        log(f"AUTO-SCHEDULE: Audit data exists for {logical_date} (last_completion confirmed). No action needed.", "green", "SCHED")
+                        log(f"[SCHEDULER] Audit data exists for {logical_date}. No action needed.", "green", "SCHED")
                         last_auto_trigger_date = logical_date
+            else:
+                # Before 10:30 PM — check if PREVIOUS logical date's audit completed and log sleep status
+                if last_scheduler_log_date != logical_date:
+                    has_data = check_audit_exists(logical_date)
+                    time_remaining = get_time_until_target()
+                    if has_data:
+                        log(f"[SCHEDULER] Audit for {logical_date} already completed. Sleeping for {time_remaining}.", "green", "SCHED")
+                    else:
+                        log(f"[SCHEDULER] No audit data for {logical_date} yet. Will check after 10:30 PM ({time_remaining}).", "yellow", "SCHED")
+                    last_scheduler_log_date = logical_date
 
         # Standard wait interval
         time.sleep(60)

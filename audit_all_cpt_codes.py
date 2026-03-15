@@ -18,6 +18,7 @@ import threading
 import queue
 import logging
 import multiprocessing
+import ssl
 import urllib3
 from urllib3.util.retry import Retry
 from requests.adapters import HTTPAdapter
@@ -82,6 +83,7 @@ from colorama import init, Fore, Style
 # ==========================================
 init(autoreset=True)
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+ssl._create_default_https_context = ssl._create_unverified_context
 os.environ['CURL_CA_BUNDLE'] = ''
 os.environ['PYTHONHTTPSVERIFY'] = '0'
 
