@@ -10,6 +10,8 @@
 - Live audit status indicator in scheduler panel showing DB state on page load
 - Watchdog `check_audit_exists()` helper for direct SQLite verification
 - Watchdog Phase 4: Auto-run scheduling that checks the DB after 10:30 PM and triggers `--auto` if no audit data exists for the logical date
+- Watchdog `get_time_until_target()` helper for human-readable sleep countdowns
+- Watchdog now logs `[SCHEDULER] Audit for {date} already completed. Sleeping for Xh Ym until MM/DD HH:MM PM.` when audit data exists before target time
 
 ### Changed
 - Upgraded Automation Scheduler (Section 3) from simple countdown to database-aware smart scheduler
