@@ -367,7 +367,7 @@
                 if(fSearch) {
                     const c_name = `${info.ClientFirstName || info.Client_Name || ''} ${info.ClientLastName || ''}`.trim().toLowerCase();
                     const p_name = `${info.ProviderFirstName || info.Provider_Name || ''} ${info.ProviderLastName || ''}`.trim().toLowerCase();
-                    if(!c_name.includes(fSearch) && !p_name.includes(fSearch) && !group.id.toLowerCase().includes(fSearch)) return false;
+                    if(!c_name.includes(fSearch) && !p_name.includes(fSearch) && !String(group.id).toLowerCase().includes(fSearch)) return false;
                 }
                 
                 return true;

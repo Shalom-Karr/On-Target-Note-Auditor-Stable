@@ -1255,10 +1255,26 @@ def index():
                 
                 <div class="modal-section">
                     <div class="modal-section-title">
-                        <span>Select Audit Date</span>
+                        <span>Report Data Source</span>
                     </div>
-                    <div style="font-size: 0.8rem; color: #94a3b8; margin-bottom: 5px;">Retrieve and email reports from a specific past date:</div>
-                    <input type="date" id="backup-date" style="width: 100%; background: #0b0f1a; border: 1px solid #334155; color: white; border-radius: 4px; padding: 8px; box-sizing: border-box; margin-bottom: 15px; font-family: monospace;">
+                    <div class="checkbox-grid" style="margin-bottom: 15px;">
+                        <label><input type="radio" name="backup-source" value="live" onclick="toggleBackupDates()" checked> Current Live Data</label>
+                        <label><input type="radio" name="backup-source" value="history" onclick="toggleBackupDates()"> Historical Date Range</label>
+                    </div>
+
+                    <div id="backup-date-container" style="display: none; background: rgba(0,0,0,0.2); padding: 10px; border-radius: 6px; border: 1px solid #334155; margin-bottom: 15px;">
+                        <div style="font-size: 0.8rem; color: #94a3b8; margin-bottom: 5px;">Select a date range to retrieve and combine past reports:</div>
+                        <div style="display: flex; gap: 10px;">
+                            <div style="flex: 1;">
+                                <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 3px;">Start Date</div>
+                                <input type="date" id="backup-date-start" style="width: 100%; background: #0b0f1a; border: 1px solid #334155; color: white; border-radius: 4px; padding: 8px; box-sizing: border-box; font-family: monospace;">
+                            </div>
+                            <div style="flex: 1;">
+                                <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 3px;">End Date</div>
+                                <input type="date" id="backup-date-end" style="width: 100%; background: #0b0f1a; border: 1px solid #334155; color: white; border-radius: 4px; padding: 8px; box-sizing: border-box; font-family: monospace;">
+                            </div>
+                        </div>
+                    </div>
                     
                     <div class="modal-section-title">
                         <span>Select Locations</span>
@@ -1315,17 +1331,36 @@ def index():
             function openModal() { document.getElementById('customRunModal').style.display = 'flex'; }
             function closeModal() { document.getElementById('customRunModal').style.display = 'none'; }
             
-            function openBackupModal() { document.getElementById('backupReportModal').style.display = 'flex'; }
+            function openBackupModal() { 
+                document.getElementById('backupReportModal').style.display = 'flex'; 
+                const today = new Date().toISOString().split('T')[0];
+                if (!document.getElementById('backup-date-end').value) {
+                    document.getElementById('backup-date-end').value = today;
+                }
+                if (!document.getElementById('backup-date-start').value) {
+                    document.getElementById('backup-date-start').value = today;
+                }
+            }
             function closeBackupModal() { document.getElementById('backupReportModal').style.display = 'none'; }
 
-            function sendBackupReports() {
-                const date = document.getElementById('backup-date').value;
+            window.toggleBackupDates = function() {
+                const source = document.querySelector('input[name="backup-source"]:checked').value;
+                const container = document.getElementById('backup-date-container');
+                container.style.display = source === 'history' ? 'block' : 'none';
+            };
+
+            function sendBackupReports() {                const source = document.querySelector('input[name="backup-source"]:checked').value;
+                const startDate = document.getElementById('backup-date-start') ? document.getElementById('backup-date-start').value : null;
+                const endDate = document.getElementById('backup-date-end') ? document.getElementById('backup-date-end').value : null;
+
                 const bcba = document.getElementById('backup-bcba').checked;
                 const rbt = document.getElementById('backup-rbt').checked;
                 const sched = document.getElementById('backup-sched').checked;
                 const locs = Array.from(document.querySelectorAll('.backup-cb:checked')).map(cb => cb.value);
 
-                if (!date) return alert('Please select a target date.');
+                if (source === 'history' && (!startDate || !endDate)) {
+                    return alert('Please select both a start and end date.');
+                }
 
                 closeBackupModal();
                 showToast("Generating Backup Reports...", "#3b82f6");
@@ -1334,13 +1369,16 @@ def index():
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
-                        date: date,
+                        source: source,
+                        start_date: startDate,
+                        end_date: endDate,
                         run_bcba: bcba,
                         run_rbt: rbt,
                         run_scheduling: sched,
                         locations: locs
                     })
-                })                .then(res => res.json())
+                })
+                .then(res => res.json())
                 .then(data => showToast(data.msg, data.status === 'success' ? '#22c55e' : '#ef4444'))
                 .catch(e => showToast("⚠️ Network Error. Check console.", "#ef4444"));
             }
@@ -1775,29 +1813,58 @@ def api_analytics_data():
         total_records = 0
         passed_records = 0
         
+        missing_emails = set()
+        missing_ids = set()
+        email_failures = set()
+        
         for fpath in target_files:
             try:
                 with open(fpath, 'r', encoding='utf-8') as f:
                     raw_data = f.read()
                     raw_data = re.sub(r'\bNaN\b', 'null', raw_data)
                     data = json.loads(raw_data)
+                    
+                    # Track Email Failures from Full Log
+                    for log in data.get('full_log', []):
+                        if isinstance(log, dict) and log.get('msg'):
+                            msg = log['msg']
+                            if "[EMAIL] Failed to send" in msg:
+                                email_failures.add(msg.replace(">>> [EMAIL] Failed to send to ", ""))
+                    
+                    # Extract Metrics from RBT Logs
                     rbt_logs = data.get('rbt', [])
                     for log in rbt_logs:
-                        if isinstance(log, dict) and log.get('extracted'):
-                            item = log['extracted']
-                            risk = int(item.get('Risk_Level', 0))
-                            provider = f"{item.get('ProviderFirstName', '')} {item.get('ProviderLastName', '')}".strip()
-                            cpt = item.get('ProcedureCode', 'Unknown')
-                            
-                            total_records += 1
-                            if risk <= 2: passed_records += 1
-                            if 1 <= risk <= 5: risks[risk] += 1
-                            
-                            cpt_total[cpt] = cpt_total.get(cpt, 0) + 1
-                            
-                            if risk >= 4:
-                                if provider: rbts_failing[provider] = rbts_failing.get(provider, 0) + 1
-                                cpt_failing[cpt] = cpt_failing.get(cpt, 0) + 1
+                        if isinstance(log, dict):
+                            # Missing Emails are sometimes pushed directly as a specific type
+                            if log.get('type') == 'missing_email':
+                                missing_emails.add(log.get('provider', 'Unknown'))
+                                
+                            if log.get('extracted'):
+                                item = log['extracted']
+                                risk = int(item.get('Risk_Level', 0))
+                                provider = f"{item.get('ProviderFirstName', '')} {item.get('ProviderLastName', '')}".strip()
+                                client = f"{item.get('ClientFirstName', '')} {item.get('ClientLastName', '')}".strip()
+                                cpt = item.get('ProcedureCode', 'Unknown')
+                                
+                                # Track missing Client ID
+                                client_id = str(item.get('ClientId', ''))
+                                if not client_id or client_id.lower() == 'nan' or client_id == 'None':
+                                    if client: missing_ids.add(client)
+                                
+                                # Track Missing Provider Email manually if the global flag wasn't pushed to this log
+                                prov_id = str(item.get('ProviderId', ''))
+                                if prov_id and prov_id not in PROVIDER_EMAILS:
+                                    if provider: missing_emails.add(f"{provider} (ID: {prov_id})")
+                                
+                                total_records += 1
+                                if risk <= 2: passed_records += 1
+                                if 1 <= risk <= 5: risks[risk] += 1
+                                
+                                cpt_total[cpt] = cpt_total.get(cpt, 0) + 1
+                                
+                                if risk >= 4:
+                                    if provider: rbts_failing[provider] = rbts_failing.get(provider, 0) + 1
+                                    cpt_failing[cpt] = cpt_failing.get(cpt, 0) + 1
             except:
                 pass
                 
@@ -1822,7 +1889,12 @@ def api_analytics_data():
             "top_rbts": top_rbts_formatted,
             "cpt_rates": cpt_rates,
             "health_score": health_score,
-            "total_records": total_records
+            "total_records": total_records,
+            "issues": {
+                "missing_emails": list(missing_emails),
+                "missing_ids": list(missing_ids),
+                "email_failures": list(email_failures)
+            }
         })
     except Exception as e:
         return jsonify({"error": str(e)})
@@ -2033,64 +2105,109 @@ def api_force_report():
 @app.route('/api/backup_reports', methods=['POST'])
 def api_backup_reports():
     data = request.json
-    target_date = data.get('date') # e.g. "2026-03-12"
+    source = data.get('source', 'history')
+    start_date = data.get('start_date') 
+    end_date = data.get('end_date')
     run_bcba = data.get('run_bcba', True)
     run_rbt = data.get('run_rbt', True)
     run_scheduling = data.get('run_scheduling', True)
     target_locations = data.get('locations', [])
 
-    if not target_date:
-        return jsonify({"status": "error", "msg": "No date provided."})
+    if source == 'history' and (not start_date or not end_date):
+        return jsonify({"status": "error", "msg": "No date range provided."})
 
     def backup_task():
         try:
-            # Find the archive file
-            pattern = os.path.join(HISTORY_DIR, f"*{target_date}*.json")
-            files = glob.glob(pattern)
-            if not files:
-                global_log(Fore.RED + f">>> [BACKUP] No history found for {target_date}.", "error")
-                return
+            aggregated_archive = {'bcba': [], 'rbt': [], 'scheduling': []}
+            report_title_date = ""
 
-            latest_file = max(files, key=os.path.getmtime)
-            global_log(Fore.CYAN + f">>> [BACKUP] Loading Backup: {os.path.basename(latest_file)}")
+            if source == 'live':
+                global_log(Fore.CYAN + ">>> [BACKUP] Using current Live Session data...")
+                aggregated_archive['bcba'] = controller.bcba_history
+                aggregated_archive['rbt'] = controller.rbt_history
+                aggregated_archive['scheduling'] = controller.scheduling_history
+                report_title_date = datetime.now().strftime("%Y-%m-%d")
+            else:
+                global_log(Fore.CYAN + f">>> [BACKUP] Finding history between {start_date} and {end_date}...")
+                s_dt = datetime.strptime(start_date, "%Y-%m-%d")
+                e_dt = datetime.strptime(end_date, "%Y-%m-%d")
 
-            with open(latest_file, 'r') as f:
-                archive = json.load(f)
+                # Fetch all json archives
+                all_files = glob.glob(os.path.join(HISTORY_DIR, "*.json"))
+                matched_files = []
+
+                # We need to find files whose date falls within the range
+                for fpath in all_files:
+                    fname = os.path.basename(fpath)
+                    try:
+                        # Extract date part from filename e.g., Archive_2026-03-12_...
+                        date_str = fname.replace('Archive_', '').split('_')[0]
+                        f_dt = datetime.strptime(date_str, "%Y-%m-%d")
+                        if s_dt <= f_dt <= e_dt:
+                            matched_files.append(fpath)
+                    except: pass
+
+                if not matched_files:
+                    global_log(Fore.RED + f">>> [BACKUP] No history found in range {start_date} to {end_date}.", "error")
+                    return
+
+                # Keep only the latest file for each unique date to prevent duplicates if ran multiple times a day
+                # Or we can aggregate all of them. Aggregating all is safest, but we should drop duplicates by ID.
+                for fpath in matched_files:
+                    with open(fpath, 'r', encoding='utf-8') as f:
+                        raw_data = f.read()
+                        raw_data = re.sub(r'\bNaN\b', 'null', raw_data)
+                        archive = json.loads(raw_data)
+                        aggregated_archive['bcba'].extend(archive.get('bcba', []))
+                        aggregated_archive['rbt'].extend(archive.get('rbt', []))
+                        aggregated_archive['scheduling'].extend(archive.get('scheduling', []))
+
+                report_title_date = f"{start_date}_to_{end_date}"
 
             # Temporarily set controller audit_date for accurate report titling
             original_date = getattr(controller, 'audit_date', None)
-            controller.audit_date = target_date
+            controller.audit_date = report_title_date
 
             def filter_by_loc(results):
                 if not target_locations: return results
                 return [r for r in results if str(r.get('Ensora_Site', '')).strip() in target_locations]
 
-            if run_bcba and archive.get('bcba'):
-                results = [x['extracted'] for x in archive['bcba'] if isinstance(x, dict) and x.get('extracted')]
-                results = filter_by_loc(results)
+            def deduplicate(results, id_key='Id'):
+                seen = set()
+                deduped = []
+                for r in results:
+                    rid = r.get(id_key)
+                    if rid not in seen:
+                        seen.add(rid)
+                        deduped.append(r)
+                return deduped
+
+            if run_bcba and aggregated_archive.get('bcba'):
+                results = [x['extracted'] for x in aggregated_archive['bcba'] if isinstance(x, dict) and x.get('extracted')]
+                results = deduplicate(filter_by_loc(results), 'Entry_ID')
                 if results:
                     global_log(Fore.CYAN + ">>> [BACKUP] Generating BCBA Backup Report...")
                     controller._save_bcba_report(results)
 
-            if run_rbt and archive.get('rbt'):
-                results = [x['extracted'] for x in archive['rbt'] if isinstance(x, dict) and x.get('extracted')]
-                results = filter_by_loc(results)
+            if run_rbt and aggregated_archive.get('rbt'):
+                results = [x['extracted'] for x in aggregated_archive['rbt'] if isinstance(x, dict) and x.get('extracted')]
+                results = deduplicate(filter_by_loc(results), 'Id')
                 if results:
                     global_log(Fore.CYAN + ">>> [BACKUP] Generating RBT Backup Report...")
                     original_history = controller.rbt_history
-                    controller.rbt_history = archive['rbt']
+                    controller.rbt_history = aggregated_archive['rbt']
                     try:
                         controller._save_rbt_report(results, finalize=True)
                     finally:
                         controller.rbt_history = original_history
 
-            if run_scheduling and archive.get('scheduling'):
-                results = [x['extracted'] for x in archive['scheduling'] if isinstance(x, dict) and x.get('extracted')]
-                results = filter_by_loc(results)
+            if run_scheduling and aggregated_archive.get('scheduling'):
+                results = [x['extracted'] for x in aggregated_archive['scheduling'] if isinstance(x, dict) and x.get('extracted')]
+                results = deduplicate(filter_by_loc(results), 'Id')
                 if results:
                     global_log(Fore.CYAN + ">>> [BACKUP] Generating Scheduling Backup Report...")
                     original_history = controller.scheduling_history
-                    controller.scheduling_history = archive['scheduling']
+                    controller.scheduling_history = aggregated_archive['scheduling']
                     try:
                         controller._save_scheduling_report()
                     finally:
@@ -2099,14 +2216,13 @@ def api_backup_reports():
             # Restore audit_date
             if original_date: controller.audit_date = original_date
 
-            global_log(Fore.GREEN + f">>> [BACKUP] Backup Reports for {target_date} generated and emailed.", "success")
+            global_log(Fore.GREEN + f">>> [BACKUP] Backup Reports for {report_title_date} generated and emailed.", "success")
 
         except Exception as e:
             global_log(Fore.RED + f">>> [BACKUP] Backup Report Error: {e}", "error")
 
     threading.Thread(target=backup_task).start()
-    return jsonify({"status": "success", "msg": f"Generating backup reports for {target_date}..."})
-@app.route('/api/send_daily_reports', methods=['POST'])
+    return jsonify({"status": "success", "msg": "Generating backup reports..."})@app.route('/api/send_daily_reports', methods=['POST'])
 def api_send_daily_reports():
     date_str = request.json.get('date', datetime.now().strftime('%Y-%m-%d'))
     def send_task():
