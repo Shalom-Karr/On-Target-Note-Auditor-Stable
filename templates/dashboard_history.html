@@ -151,16 +151,18 @@
                 <thead>
                     <tr>
                         <th>Time</th>
+                        <th>Billing ID</th>
                         <th>Client</th>
                         <th>Provider</th>
                         <th>Service</th>
                         <th>Risk</th>
                         <th>Status</th>
                         <th>Site</th>
+                        <th>Actions</th>
                     </tr>
                 </thead>
                 <tbody id="tableBody">
-                    <tr><td colspan="7" style="text-align:center; padding:40px; color:gray;">Select a file from the sidebar to view data.</td></tr>
+                    <tr><td colspan="9" style="text-align:center; padding:40px; color:gray;">Select a file from the sidebar to view data.</td></tr>
                 </tbody>
             </table>
         </div>
@@ -179,8 +181,25 @@
                     data.files.forEach(f => {
                         const div = document.createElement('div');
                         div.className = 'file-item';
-                        // Format filename: Archive_2026-02-18_14-30-00.json
-                        const display = f.replace('Archive_', '').replace('.json', '').replace('_', ' ').replace(/-/g, '/').replace(' ', ' @ ');
+                        
+                        // Format filename: Archive_2026-02-18_14-30-00.json -> 2026/02/18 @ 02:30 PM
+                        let display = f;
+                        try {
+                            const parts = f.replace('Archive_', '').replace('.json', '').split('_');
+                            if(parts.length === 2) {
+                                const datePart = parts[0].replace(/-/g, '/');
+                                const timeParts = parts[1].split('-');
+                                let hr = parseInt(timeParts[0]);
+                                const min = timeParts[1];
+                                const ampm = hr >= 12 ? 'PM' : 'AM';
+                                hr = hr % 12;
+                                hr = hr ? hr : 12; // the hour '0' should be '12'
+                                display = `${datePart} @ ${hr}:${min} ${ampm}`;
+                            }
+                        } catch(e) {
+                            display = f.replace('Archive_', '').replace('.json', '').replace('_', ' @ ');
+                        }
+
                         div.innerText = display;
                         div.onclick = () => loadSession(f, div);
                         list.appendChild(div);
@@ -196,7 +215,7 @@
             el.classList.add('active');
             
             document.getElementById('currentSession').innerText = "Loading...";
-            document.getElementById('tableBody').innerHTML = "<tr><td colspan='7' style='text-align:center; padding:20px;'>Fetching Data...</td></tr>";
+            document.getElementById('tableBody').innerHTML = "<tr><td colspan='9' style='text-align:center; padding:20px;'>Fetching Data...</td></tr>";
             
             fetch(`/api/history/load/${filename}`)
                 .then(r => r.json())
@@ -211,7 +230,22 @@
         }
 
         function renderData(data, filename) {
-            document.getElementById('currentSession').innerText = "Session: " + filename.replace('.json', '');
+            let prettyTitle = filename;
+            try {
+                const parts = filename.replace('Archive_', '').replace('.json', '').split('_');
+                if(parts.length === 2) {
+                    const datePart = parts[0].replace(/-/g, '/');
+                    const timeParts = parts[1].split('-');
+                    let hr = parseInt(timeParts[0]);
+                    const min = timeParts[1];
+                    const ampm = hr >= 12 ? 'PM' : 'AM';
+                    hr = hr % 12;
+                    hr = hr ? hr : 12;
+                    prettyTitle = `${datePart} @ ${hr}:${min} ${ampm}`;
+                }
+            } catch(e) {}
+            
+            document.getElementById('currentSession').innerText = "Session: " + prettyTitle;
             document.getElementById('actions').style.display = 'block';
             document.getElementById('btnDownload').href = `/api/history/download_report/${filename}`;
             
@@ -238,20 +272,24 @@
                 else if (risk == 2) badgeClass = 'risk-2';
 
                 tr.innerHTML = `
-                    <td style="font-family:monospace; color:var(--text-muted);">${item.TimeWorkedFrom || ''}</td>
+                    <td style="font-family:monospace; color:var(--text-muted);">${item.TimeWorkedFrom || ''} - ${item.TimeWorkedTo || ''}</td>
+                    <td style="font-family:monospace;">${item.Id || 'N/A'}</td>
                     <td style="font-weight:600;">${item.ClientFirstName} ${item.ClientLastName}</td>
                     <td>${item.ProviderFirstName} ${item.ProviderLastName}</td>
                     <td>${item.ProcedureCode}</td>
                     <td><span class="badge ${badgeClass}">LEVEL ${risk}</span></td>
                     <td>${item.CAT_Status}</td>
                     <td>${item.Ensora_Site || 'N/A'}</td>
+                    <td>
+                        <button class="btn" style="padding:4px 8px; font-size:0.7rem; border-color:var(--primary); color:var(--primary); background:transparent;" onclick="window.open('https://members.centralreach.com/#billingmanager/billing/?billingEntryId=${item.Id}', '_blank')">View Details</button>
+                    </td>
                 `;
                 tbody.appendChild(tr);
                 count++;
             });
 
             if (count === 0) {
-                tbody.innerHTML = "<tr><td colspan='7' style='text-align:center; padding:40px; color:gray;'>No RBT data records found in this session log.</td></tr>";
+                tbody.innerHTML = "<tr><td colspan='9' style='text-align:center; padding:40px; color:gray;'>No RBT data records found in this session log.</td></tr>";
             }
         }
     </script>
