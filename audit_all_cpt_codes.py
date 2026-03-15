@@ -1837,7 +1837,15 @@ def api_analytics_data():
                         if isinstance(log, dict):
                             # Missing Emails are sometimes pushed directly as a specific type
                             if log.get('type') == 'missing_email':
-                                missing_emails.add(log.get('provider', 'Unknown'))
+                                prov_str = log.get('provider', 'Unknown')
+                                # Extract ID from string like "Name (ID: 12345)"
+                                match = re.search(r'ID:\s*(\d+)', prov_str)
+                                if match:
+                                    extracted_id = match.group(1)
+                                    if extracted_id not in PROVIDER_EMAILS:
+                                        missing_emails.add(prov_str)
+                                else:
+                                    missing_emails.add(prov_str)
                                 
                             if log.get('extracted'):
                                 item = log['extracted']
@@ -1959,7 +1967,10 @@ def api_history_download(filename):
 @app.route('/api/history/export_filtered', methods=['POST'])
 def api_export_filtered():
     try:
-        data = request.json
+        data = request.get_json(force=True, silent=True)
+        if data is None:
+            return jsonify({"status": "error", "msg": "Invalid or empty JSON payload. The server could not parse the request."})
+            
         method = data.get('method')
         email = data.get('email')
         filename = data.get('filename', 'Filtered_Archive.json').replace('.json', '')
