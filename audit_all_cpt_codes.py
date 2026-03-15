@@ -1157,12 +1157,11 @@ def index():
             <div class="nav-left">
                 <div class="nav-title">OTA AUDIT v2.1</div>
                 <div class="nav-tabs">
-                    <a class="tab active" onclick="switchTab('bcba', this)">BCBA Audit</a>
-                    <a class="tab" onclick="switchTab('rbt', this)">RBT Audit</a>
+                    <a class="tab active" onclick="switchTab('bcba', this)">BCBA</a>
+                    <a class="tab" onclick="switchTab('rbt', this)">RBT</a>
                     <a class="tab" onclick="switchTab('scheduling', this)">Scheduling</a>
                     <a class="tab" onclick="switchTab('history', this)">📜 History</a>
-                    <a class="tab" onclick="switchTab('skips', this)">🚫 Skip List</a>
-                    <a class="tab" onclick="switchTab('emails', this)">📧 Emails</a>
+                    <a class="tab" onclick="switchTab('settings', this)">⚙️ Settings</a>
                     <a class="tab" onclick="switchTab('logs', this)">Logs</a>
                 </div>
             </div>
@@ -1258,8 +1257,7 @@ def index():
             <iframe id="frame-rbt" src="/view/rbt"></iframe>
             <iframe id="frame-scheduling" src="/view/scheduling"></iframe>
             <iframe id="frame-history" src="/view/history"></iframe>
-            <iframe id="frame-skips" src="/view/skips"></iframe>
-            <iframe id="frame-emails" src="/view/emails"></iframe>
+            <iframe id="frame-settings" src="/view/settings"></iframe>
             <iframe id="frame-logs" src="/view/logs"></iframe>
         </div>
         <script>
@@ -1437,9 +1435,9 @@ def view_scheduling():
     return render_template("dashboard_scheduling.html")
 
 
-@app.route('/view/emails')
-def view_emails():
-    # Read the current contents of the CSV
+@app.route('/view/settings')
+def view_settings():
+    # Read the current contents of the CSV for the emails section
     emails = []
     if os.path.exists(PROVIDER_EMAIL_FILE):
         try:
@@ -1447,103 +1445,9 @@ def view_emails():
                 emails = [line.strip().split(',') for line in f.readlines() if line.strip()]
         except: pass
 
-    html = '''
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <title>Provider Emails</title>
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
-        <style>
-            body { font-family: 'Inter', sans-serif; background: #0f172a; color: white; padding: 20px; }
-            .card { background: #1e293b; padding: 20px; border-radius: 8px; max-width: 600px; margin: 0 auto; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
-            input { width: 100%; padding: 10px; margin-bottom: 10px; border-radius: 4px; border: 1px solid #334155; background: #0b0f1a; color: white; box-sizing: border-box; }
-            button { background: #3b82f6; color: white; border: none; padding: 10px 15px; border-radius: 4px; cursor: pointer; font-weight: bold; width: 100%; }
-            button:hover { background: #2563eb; }
-            table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 0.85rem; }
-            th, td { padding: 8px; text-align: left; border-bottom: 1px solid #334155; }
-            th { color: #94a3b8; }
-            .success { color: #4ade80; display: none; text-align: center; margin-bottom: 10px; font-weight: bold; }
-        </style>
-    </head>
-    <body>
-        <div class="card">
-            <h2>Add Provider Email</h2>
-            <div id="msg" class="success">Email added successfully!</div>
-            <form onsubmit="addEmail(event)">
-                <input type="text" id="cr_id" placeholder="CentralReach ID (e.g. 4726167)" required>
-                <input type="text" id="first_name" placeholder="First Name" required>
-                <input type="text" id="last_name" placeholder="Last Name" required>
-                <input type="email" id="email" placeholder="Email Address" required>
-                <button type="submit">Append to Database</button>
-            </form>
-            
-            <h3 style="margin-top:30px;">Current Providers (''' + str(len(emails)-1 if len(emails)>0 else 0) + ''')</h3>
-            <div style="max-height: 400px; overflow-y: auto;">
-                <table>
-                    <thead><tr><th>ID</th><th>Email</th><th>Name</th></tr></thead>
-                    <tbody>
-                        ''' + "".join([f"<tr><td>{e[0]}</td><td>{e[1]}</td><td>{e[2]} {e[3] if len(e)>3 else ''}</td></tr>" for e in emails[1:] if len(e)>=3]) + '''
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <script>
-            function addEmail(e) {
-                e.preventDefault();
-                const data = {
-                    cr_id: document.getElementById('cr_id').value,
-                    first_name: document.getElementById('first_name').value,
-                    last_name: document.getElementById('last_name').value,
-                    email: document.getElementById('email').value
-                };
-                
-                fetch('/api/add_email', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify(data)
-                }).then(res => res.json()).then(data => {
-                    if(data.status === 'success') {
-                        document.getElementById('msg').style.display = 'block';
-                        setTimeout(() => window.location.reload(), 1500);
-                    } else {
-                        alert("Error adding email: " + data.error);
-                    }
-                });
-            }
-        </script>
-    </body>
-    </html>
-    '''
-    return render_template_string(html)
-
-@app.route('/api/add_email', methods=['POST'])
-def api_add_email():
-    data = request.json
-    try:
-        cr_id = str(data.get('cr_id', '')).strip()
-        email = str(data.get('email', '')).strip()
-        first = str(data.get('first_name', '')).strip()
-        last = str(data.get('last_name', '')).strip()
-        
-        if not all([cr_id, email, first, last]):
-            return jsonify({"error": "All fields are required"}), 400
-            
-        with open(PROVIDER_EMAIL_FILE, 'a', encoding='utf-8') as f:
-            f.write(f"\n{cr_id},{email},{first},{last}")
-            
-        # Update in-memory dict instantly so we don't have to restart
-        PROVIDER_EMAILS[cr_id] = email
-            
-        return jsonify({"status": "success"})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route('/view/skips')
-def view_skips():
-    return render_template("dashboard_skips.html")
+    # Exclude the header row
+    email_data = [e for e in emails[1:] if len(e) >= 3]
+    return render_template("dashboard_settings.html", emails=email_data)
 
 @app.route('/api/add_skips', methods=['POST'])
 def api_add_skips():
@@ -1768,10 +1672,23 @@ def view_history():
 @app.route('/api/history/list')
 def api_history_list():
     try:
-        files = glob.glob(os.path.join(HISTORY_DIR, "*.json"))
+        all_files = glob.glob(os.path.join(HISTORY_DIR, "*.json"))
         # Sort by modification time (newest first)
-        files.sort(key=os.path.getmtime, reverse=True)
-        return jsonify({"files": [os.path.basename(f) for f in files]})
+        all_files.sort(key=os.path.getmtime, reverse=True)
+        
+        valid_files = []
+        for fpath in all_files:
+            try:
+                # Quickly check if file has any RBT extracted data
+                with open(fpath, 'r') as f:
+                    data = json.load(f)
+                    rbt_logs = data.get('rbt', [])
+                    if any(isinstance(x, dict) and x.get('extracted') for x in rbt_logs):
+                        valid_files.append(os.path.basename(fpath))
+            except:
+                pass # Skip corrupted files
+                
+        return jsonify({"files": valid_files})
     except Exception as e:
         return jsonify({"error": str(e)})
 
