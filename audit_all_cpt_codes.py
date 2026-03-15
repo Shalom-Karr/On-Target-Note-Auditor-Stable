@@ -5823,6 +5823,16 @@ class UnifiedAuditController:
                 self.log_bcba("Login Successful!", "success")
                 return True
 
+            # --- RECAPTCHA FAILURE CHECK ---
+            try:
+                page_text = self.driver.find_element(By.TAG_NAME, "body").text.lower()
+                if "recaptcha validation failed" in page_text:
+                    self.log_bcba("⚠️ ReCaptcha Validation Failed. Token might be expired or flagged. Refreshing page for fresh start...", "warning")
+                    self.driver.refresh()
+                    time.sleep(3)
+                    continue
+            except: pass
+
             # Recaptcha Check
             if "Recaptcha=Visible" in curr:
                 self.log_bcba("Captcha Detected. Waiting for extension...", "warning")
