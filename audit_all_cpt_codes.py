@@ -1105,6 +1105,7 @@ def index():
     site_options = "".join([f'<option value="{s}">{s}</option>' for s in sites])
     rbt_checkboxes = "".join([f'<label><input type="checkbox" class="rbt-cb" value="{s}" checked> {s}</label>' for s in sites])
     sched_checkboxes = "".join([f'<label><input type="checkbox" class="sched-cb" value="{s}" checked> {s}</label>' for s in sites])
+    backup_checkboxes = "".join([f'<label><input type="checkbox" class="backup-cb" value="{s}" checked> {s}</label>' for s in sites])
 
     return render_template_string("""
     <!DOCTYPE html>
@@ -1260,6 +1261,14 @@ def index():
                     <input type="date" id="backup-date" style="width: 100%; background: #0b0f1a; border: 1px solid #334155; color: white; border-radius: 4px; padding: 8px; box-sizing: border-box; margin-bottom: 15px; font-family: monospace;">
                     
                     <div class="modal-section-title">
+                        <span>Select Locations</span>
+                        <span class="select-all-link" onclick="toggleGroup('backup-cb')">Toggle All</span>
+                    </div>
+                    <div class="checkbox-grid" style="margin-bottom: 15px;">
+                        {{ backup_checkboxes|safe }}
+                    </div>
+
+                    <div class="modal-section-title">
                         <span>Include Reports</span>
                     </div>
                     <div class="checkbox-grid">
@@ -1314,12 +1323,13 @@ def index():
                 const bcba = document.getElementById('backup-bcba').checked;
                 const rbt = document.getElementById('backup-rbt').checked;
                 const sched = document.getElementById('backup-sched').checked;
-                
+                const locs = Array.from(document.querySelectorAll('.backup-cb:checked')).map(cb => cb.value);
+
                 if (!date) return alert('Please select a target date.');
-                
+
                 closeBackupModal();
                 showToast("Generating Backup Reports...", "#3b82f6");
-                
+
                 fetch('/api/backup_reports', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
@@ -1327,10 +1337,10 @@ def index():
                         date: date,
                         run_bcba: bcba,
                         run_rbt: rbt,
-                        run_scheduling: sched
+                        run_scheduling: sched,
+                        locations: locs
                     })
-                })
-                .then(res => res.json())
+                })                .then(res => res.json())
                 .then(data => showToast(data.msg, data.status === 'success' ? '#22c55e' : '#ef4444'))
                 .catch(e => showToast("⚠️ Network Error. Check console.", "#ef4444"));
             }
@@ -1883,6 +1893,7 @@ def api_backup_reports():
     run_bcba = data.get('run_bcba', True)
     run_rbt = data.get('run_rbt', True)
     run_scheduling = data.get('run_scheduling', True)
+    target_locations = data.get('locations', [])
 
     if not target_date:
         return jsonify({"status": "error", "msg": "No date provided."})
@@ -1895,25 +1906,31 @@ def api_backup_reports():
             if not files:
                 global_log(Fore.RED + f">>> [BACKUP] No history found for {target_date}.", "error")
                 return
-                
+
             latest_file = max(files, key=os.path.getmtime)
             global_log(Fore.CYAN + f">>> [BACKUP] Loading Backup: {os.path.basename(latest_file)}")
-            
+
             with open(latest_file, 'r') as f:
                 archive = json.load(f)
-            
+
             # Temporarily set controller audit_date for accurate report titling
             original_date = getattr(controller, 'audit_date', None)
             controller.audit_date = target_date
-            
+
+            def filter_by_loc(results):
+                if not target_locations: return results
+                return [r for r in results if str(r.get('Ensora_Site', '')).strip() in target_locations]
+
             if run_bcba and archive.get('bcba'):
                 results = [x['extracted'] for x in archive['bcba'] if isinstance(x, dict) and x.get('extracted')]
+                results = filter_by_loc(results)
                 if results:
                     global_log(Fore.CYAN + ">>> [BACKUP] Generating BCBA Backup Report...")
                     controller._save_bcba_report(results)
-                    
+
             if run_rbt and archive.get('rbt'):
                 results = [x['extracted'] for x in archive['rbt'] if isinstance(x, dict) and x.get('extracted')]
+                results = filter_by_loc(results)
                 if results:
                     global_log(Fore.CYAN + ">>> [BACKUP] Generating RBT Backup Report...")
                     original_history = controller.rbt_history
@@ -1922,9 +1939,10 @@ def api_backup_reports():
                         controller._save_rbt_report(results, finalize=True)
                     finally:
                         controller.rbt_history = original_history
-                        
+
             if run_scheduling and archive.get('scheduling'):
                 results = [x['extracted'] for x in archive['scheduling'] if isinstance(x, dict) and x.get('extracted')]
+                results = filter_by_loc(results)
                 if results:
                     global_log(Fore.CYAN + ">>> [BACKUP] Generating Scheduling Backup Report...")
                     original_history = controller.scheduling_history
@@ -1933,18 +1951,17 @@ def api_backup_reports():
                         controller._save_scheduling_report()
                     finally:
                         controller.scheduling_history = original_history
-            
+
             # Restore audit_date
             if original_date: controller.audit_date = original_date
-            
+
             global_log(Fore.GREEN + f">>> [BACKUP] Backup Reports for {target_date} generated and emailed.", "success")
-            
+
         except Exception as e:
             global_log(Fore.RED + f">>> [BACKUP] Backup Report Error: {e}", "error")
 
     threading.Thread(target=backup_task).start()
     return jsonify({"status": "success", "msg": f"Generating backup reports for {target_date}..."})
-
 @app.route('/api/send_daily_reports', methods=['POST'])
 def api_send_daily_reports():
     date_str = request.json.get('date', datetime.now().strftime('%Y-%m-%d'))
