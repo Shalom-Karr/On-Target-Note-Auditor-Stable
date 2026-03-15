@@ -1816,6 +1816,19 @@ def api_analytics_data():
         missing_emails = set()
         missing_ids = set()
         email_failures = set()
+
+        # Freshly load active emails from file to ensure we don't report resolved issues
+        active_provider_ids = set()
+        if os.path.exists(PROVIDER_EMAIL_FILE):
+            try:
+                with open(PROVIDER_EMAIL_FILE, 'r', encoding='utf-8') as f:
+                    for line in f.readlines()[1:]: # Skip header
+                        if line.strip():
+                            parts = line.strip().split(',')
+                            if len(parts) > 0:
+                                pid = str(parts[0]).strip().split('.')[0] # Handle any floating point strings
+                                active_provider_ids.add(pid)
+            except: pass
         
         for fpath in target_files:
             try:
@@ -1841,8 +1854,8 @@ def api_analytics_data():
                                 # Extract ID from string like "Name (ID: 12345)"
                                 match = re.search(r'ID:\s*(\d+)', prov_str)
                                 if match:
-                                    extracted_id = match.group(1)
-                                    if extracted_id not in PROVIDER_EMAILS:
+                                    extracted_id = str(match.group(1)).strip()
+                                    if extracted_id not in active_provider_ids and extracted_id not in PROVIDER_EMAILS:
                                         missing_emails.add(prov_str)
                                 else:
                                     missing_emails.add(prov_str)
@@ -1860,8 +1873,8 @@ def api_analytics_data():
                                     if client: missing_ids.add(client)
                                 
                                 # Track Missing Provider Email manually if the global flag wasn't pushed to this log
-                                prov_id = str(item.get('ProviderId', ''))
-                                if prov_id and prov_id not in PROVIDER_EMAILS:
+                                prov_id = str(item.get('ProviderId', '')).strip().split('.')[0]
+                                if prov_id and prov_id not in active_provider_ids and prov_id not in PROVIDER_EMAILS:
                                     if provider: missing_emails.add(f"{provider} (ID: {prov_id})")
                                 
                                 total_records += 1
@@ -2233,7 +2246,9 @@ def api_backup_reports():
             global_log(Fore.RED + f">>> [BACKUP] Backup Report Error: {e}", "error")
 
     threading.Thread(target=backup_task).start()
-    return jsonify({"status": "success", "msg": "Generating backup reports..."})@app.route('/api/send_daily_reports', methods=['POST'])
+    return jsonify({"status": "success", "msg": "Generating backup reports..."})
+
+@app.route('/api/send_daily_reports', methods=['POST'])
 def api_send_daily_reports():
     date_str = request.json.get('date', datetime.now().strftime('%Y-%m-%d'))
     def send_task():
