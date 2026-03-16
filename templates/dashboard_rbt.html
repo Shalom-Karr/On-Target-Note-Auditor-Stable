@@ -426,6 +426,10 @@
         let selectedRowIndex = -1, activeFilter = 'all', chart = null, complianceData = [];
         let scheduleTimer = null;
         let knownLocations = new Set();
+        // Batched DOM insertion to avoid per-row reflow
+        let pendingRows = [], batchTimer = null;
+        let sessionIndex = 0; // history index used to connect SSE without duplicates
+        let _rowCounter = 0; // monotonically increasing row ID counter (avoids Date.now collisions)
 
         function toggleSchedule() {
             const btn = document.getElementById('btnSchedule');
@@ -705,7 +709,93 @@
 
         function triggerReprocess() { document.getElementById('xlsxFile').click(); }
 
-        const evtSource = new EventSource("/stream");
+        // Flush batched rows to DOM in one paint cycle to avoid per-row reflow
+        function flushRows() {
+            if (pendingRows.length === 0) { batchTimer = null; return; }
+            const tbody = document.querySelector('#dataTable tbody');
+            tbody.insertAdjacentHTML('afterbegin', pendingRows.join(''));
+            pendingRows = [];
+            batchTimer = null;
+            filterTable();
+        }
+
+        // AJAX session replay: load all previously processed items from the server,
+        // bulk-insert them in one shot, then connect SSE from the current history index
+        // so live events arrive without duplicating already-loaded rows.
+        async function loadSessionData() {
+            try {
+                const res = await fetch('/api/get_session_data');
+                const session = await res.json();
+                sessionIndex = session.session_index || 0;
+                if (session.total_rows) {
+                    totalItems = session.total_rows;
+                    updateHeaderMeta();
+                }
+                if (session.items && session.items.length > 0) {
+                    const rowHtmlParts = [];
+                    session.items.forEach(item => {
+                        const data = item;
+                        const id = 'row_' + (++_rowCounter);
+                        rowDataMap[id] = data.extracted;
+                        const ex = data.extracted;
+                        const risk = parseInt(ex.Risk_Level) || 0;
+                        let badgeClass = 'badge-fail', statusText = 'NOT FOUND', icon = '❓';
+                        const catStatus = (ex.CAT_Status || "").toUpperCase();
+                        if (catStatus.includes("NOT FOUND") || catStatus.includes("NOTE MISSING")) {
+                            cntHigh++; statusText = 'MISSING'; icon = '❌';
+                        } else if (risk > 0) {
+                            badgeClass = `badge-risk-${risk}`;
+                            statusText = `RISK ${risk}`;
+                            if (risk <= 2) { cntLow++; icon = '✅'; }
+                            else { cntHigh++; icon = '⚠️'; }
+                        } else { cntHigh++; }
+                        processedItems++;
+                        const loc = (ex.Ensora_Site || ex.Catalyst_Site || "Unknown").trim();
+                        if (loc && !knownLocations.has(loc)) {
+                            knownLocations.add(loc);
+                            const opt = document.createElement('option');
+                            opt.value = loc; opt.innerText = loc;
+                            document.getElementById('locationFilter').appendChild(opt);
+                        }
+                        const adlClass = ex.ADL_Status === 'YES' ? 'badge-risk-5' : (ex.ADL_Status === 'QUESTIONABLE' ? 'badge-risk-3' : 'badge-risk-1');
+                        const eduClass = ex.Educational_Status === 'YES' ? 'badge-risk-4' : 'badge-risk-1';
+                        const aiClass = ex.Is_AI_Note === 'Yes' ? 'badge-risk-3' : 'badge-fail';
+                        rowHtmlParts.push(`<tr data-id="${id}" onclick="selectRow(this)">
+                            <td><button onclick="showDetails('${id}')" class="btn btn-secondary" style="padding:4px 8px; font-size:0.65rem; width:auto; margin:0;">View</button></td>
+                            <td style="font-weight:700;">${ex.ClientFirstName} ${ex.ClientLastName}</td>
+                            <td>${ex.ProviderFirstName} ${ex.ProviderLastName}</td>
+                            <td><div>${ex.DateOfService}</div><div style="font-size:0.65rem; color:var(--text-muted);">${ex.TimeWorkedFrom} - ${ex.TimeWorkedTo}</div></td>
+                            <td><code>${ex.ProcedureCode}</code></td>
+                            <td><span class="badge ${aiClass}">${ex.Is_AI_Note || 'No'}</span></td>
+                            <td><span class="badge ${ex.POS_Status === 'MISMATCH' ? 'badge-risk-4' : 'badge-risk-1'}">${ex.POS_Status || 'MATCH'}</span></td>
+                            <td><span class="badge ${adlClass}">${ex.ADL_Status || 'NO'}</span></td>
+                            <td><span class="badge ${eduClass}">${ex.Educational_Status || 'NO'}</span></td>
+                            <td><span class="badge ${badgeClass}" title="${ex.AI_Reason || 'No feedback.'}">${icon} ${statusText}</span></td>
+                        </tr>`);
+                    });
+                    // Single bulk DOM write for all replayed rows
+                    document.querySelector('#dataTable tbody').innerHTML = rowHtmlParts.join('');
+                    updateHeaderMeta();
+                    filterTable();
+                    if (session.status === 'AUDITING' && !startTime) {
+                        startTime = new Date();
+                        timerInterval = setInterval(updateTimer, 1000);
+                        document.getElementById('botTicker').classList.remove('d-none');
+                        document.getElementById('botStatus').innerText = "AUDITING";
+                    }
+                }
+            } catch(err) {
+                console.log("Session replay error:", err);
+            }
+            // Connect SSE from current history index to avoid replaying loaded rows
+            const evtSource = new EventSource('/stream/rbt?from=' + sessionIndex);
+            evtSource.onmessage = function(e) {
+                if (!e.data || e.data.trim() === ": keep-alive") return;
+                processDataItem(JSON.parse(e.data));
+            };
+            evtSource.onerror = function() { console.log("SSE connection error, will retry."); };
+        }
+        loadSessionData();
         
         function processDataItem(data) {
             if (data.type === 'meta' && data.total_rows) {
@@ -757,7 +847,7 @@
                 document.getElementById('botStatus').innerText = "AUDITING";
             }
             if(data.extracted) {
-                const id = 'row_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+                const id = 'row_' + (++_rowCounter);
                 rowDataMap[id] = data.extracted;
                 const risk = parseInt(data.extracted.Risk_Level) || 0;
                 let badgeClass = 'badge-fail', statusText = 'NOT FOUND', icon = '❓';
@@ -798,15 +888,11 @@
                     <td><span class="badge ${eduClass}">${data.extracted.Educational_Status || 'NO'}</span></td>
                     <td><span class="badge ${badgeClass}" title="${data.extracted.AI_Reason || 'No feedback.'}">${icon} ${statusText}</span></td>
                 </tr>`;
-                document.querySelector('#dataTable tbody').insertAdjacentHTML('afterbegin', row);
+                // Queue row for batched DOM flush (avoids per-row reflow)
+                pendingRows.push(row);
+                if (!batchTimer) batchTimer = requestAnimationFrame(flushRows);
             }
         }
-
-        evtSource.onmessage = function(e) {
-            if (!e.data || e.data.trim() === ": keep-alive") return;
-            processDataItem(JSON.parse(e.data));
-            filterTable();
-        };
 
         function resetSession() {
             if(confirm("Clear current session and results?")) {

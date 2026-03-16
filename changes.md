@@ -1,5 +1,19 @@
 # Changelog
 
+## [2026-03-16]
+### Fixed
+- Fixed critical bug in `dashboard_rbt.html` where `EventSource` was connecting to `/stream` (non-existent route) instead of `/stream/rbt`, causing all audit rows to disappear on page reload.
+- Fixed `dashboard_rbt.html` and `dashboard_scheduling.html` data loss on page reload by adding AJAX session replay (`/api/get_session_data`) on page load with a single bulk DOM insert — all previously processed rows are restored instantly without waiting for SSE.
+- Fixed `/api/clear_session` not clearing `scheduling_history`, leaving stale scheduling data in memory.
+
+### Added
+- New `GET /api/get_session_data` Flask endpoint that returns current session items (`{items, total_rows, status, session_index}`) for either `rbt` (default) or `scheduling` (`?type=scheduling`). Allows dashboards to replay session state on page load without re-streaming SSE history.
+- `/stream/rbt` and `/stream/scheduling` now accept an optional `?from=N` query parameter so the SSE stream starts from index N in history — dashboards use this after the AJAX replay to receive only NEW events and avoid duplicate rows.
+
+### Performance
+- Replaced per-row `insertAdjacentHTML` + immediate `filterTable()` in `dashboard_rbt.html` with a `pendingRows` batch queue flushed via `requestAnimationFrame`. One DOM write and one filter pass per animation frame instead of one per SSE message, dramatically reducing layout thrash with large result sets.
+- Scheduling dashboard rows refactored into a shared `buildSchedRow()` helper used by both AJAX replay and live SSE updates, eliminating duplicate HTML-building code.
+
 ## [2026-03-15]
 ### Added
 - Added `import ssl` and `ssl._create_default_https_context = ssl._create_unverified_context` to system initialization block so Chrome/ChromeDriver downloads succeed in environments with SSL certificate verification issues

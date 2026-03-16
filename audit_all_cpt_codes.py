@@ -1805,15 +1805,26 @@ def api_start_scheduling():
     threading.Thread(target=controller.start_scheduling_audit).start()
     return jsonify({"status": "Started Scheduling Audit"})
 
+def _stream_start_index(history, from_param):
+    """Return the history index to start streaming from.
+    If from_param > 0 (AJAX replay was used), start right after loaded items.
+    Otherwise fall back to the last 1000 items for a fresh connection."""
+    from_idx = int(from_param) if from_param else 0
+    if from_idx > 0:
+        return max(0, from_idx)
+    return max(0, len(history) - 1000)
+
 @app.route('/stream/scheduling')
 def stream_scheduling():
     def events():
         if controller:
             def safe_dump(obj):
                 return json.dumps(obj, default=lambda x: None if isinstance(x, float) and np.isnan(x) else str(x))
-            
-            recent_history = controller.scheduling_history[-1000:]
-            for h in recent_history: yield f"data: {safe_dump(h)}\n\n"
+
+            hist_snapshot = controller.scheduling_history
+            # Only replay history items not already loaded via AJAX
+            start = _stream_start_index(hist_snapshot, request.args.get('from'))
+            for h in hist_snapshot[start:]: yield f"data: {safe_dump(h)}\n\n"
             current_idx = len(controller.scheduling_history)
             while True:
                 hist_len = len(controller.scheduling_history)
@@ -2292,9 +2303,11 @@ def stream_rbt():
         if controller:
             def safe_dump(obj):
                 return json.dumps(obj, default=lambda x: None if isinstance(x, float) and np.isnan(x) else str(x))
-            
-            recent_history = controller.rbt_history[-1000:]
-            for h in recent_history: yield f"data: {safe_dump(h)}\n\n"
+
+            hist_snapshot = controller.rbt_history
+            # Only replay history items not already loaded via AJAX
+            start = _stream_start_index(hist_snapshot, request.args.get('from'))
+            for h in hist_snapshot[start:]: yield f"data: {safe_dump(h)}\n\n"
             current_idx = len(controller.rbt_history)
             while True:
                 hist_len = len(controller.rbt_history)
@@ -2518,6 +2531,7 @@ def clear_session():
     # Clear in-memory history
     controller.bcba_history = []
     controller.rbt_history = []
+    controller.scheduling_history = []
     controller.full_log_history = []
     # Reset Audit Lock (Emergency)
     controller.is_auditing = False
@@ -2525,7 +2539,42 @@ def clear_session():
     # Clear queues (by reading them out)
     while not controller.bcba_queue.empty(): controller.bcba_queue.get()
     while not controller.rbt_queue.empty(): controller.rbt_queue.get()
+    while not controller.scheduling_queue.empty(): controller.scheduling_queue.get()
     return jsonify({"status": "cleared"})
+
+@app.route('/api/get_session_data')
+def get_session_data():
+    """Return all current session items for AJAX replay on page load.
+    Accepts optional ?type=scheduling for the scheduling dashboard.
+    Returns {items, total_rows, status, session_index} so the caller can
+    connect the SSE stream at ?from=session_index to avoid duplicate data."""
+    audit_type = request.args.get('type', 'rbt')
+    if audit_type == 'scheduling':
+        history = controller.scheduling_history if controller else []
+        items = [h for h in history if isinstance(h, dict) and h.get('extracted')]
+        return jsonify({
+            'items': items,
+            'total_rows': len(items),
+            'status': 'AUDITING' if (controller and controller.is_auditing) else 'READY',
+            'session_index': len(history)
+        })
+    history = controller.rbt_history if controller else []
+    items = [h for h in history if isinstance(h, dict) and h.get('extracted')]
+    # Derive total_rows from progress messages when available
+    total_rows = 0
+    for h in history:
+        if isinstance(h, dict) and h.get('msg'):
+            m = re.search(r'\[(\d+)/(\d+)\]', h['msg'])
+            if m:
+                total_rows = max(total_rows, int(m.group(2)))
+    if not total_rows:
+        total_rows = len(items)
+    return jsonify({
+        'items': items,
+        'total_rows': total_rows,
+        'status': 'AUDITING' if (controller and controller.is_auditing) else 'READY',
+        'session_index': len(history)
+    })
 
 @app.route('/api/force_cleanup', methods=['POST'])
 def force_cleanup_route():
