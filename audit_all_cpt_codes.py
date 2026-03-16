@@ -189,11 +189,32 @@ FATAL_SESSION_ERRORS = [
     "invalid session id",
     "invalid session",
     "no such window",
+    "no such frame",
     "disconnected",
     "tab crashed",
+    "target frame detached",
+    "chrome not reachable",
 ]
 # Seconds to wait between per-row/per-entry retries
 ROW_RETRY_DELAY = 3
+# Browser recycle interval (rows processed before refreshing Chrome)
+BROWSER_RECYCLE_INTERVAL = 30
+# Worker density: sessions per worker process
+SESSIONS_PER_WORKER = 30
+# Maximum concurrent worker processes per location batch
+MAX_WORKERS_PER_LOCATION = 25
+# RAM threshold (%) above which worker spawning is paused
+RAM_SPAWN_THRESHOLD = 70
+# RAM threshold (%) above which driver initialization is delayed
+RAM_INIT_THRESHOLD = 85
+# Seconds to wait per iteration when delaying driver init for RAM
+RAM_WAIT_INTERVAL_SECONDS = 5
+# Max iterations to wait for RAM before driver init (RAM_WAIT_INTERVAL_SECONDS * MAX_RAM_WAIT_ITERATIONS = max wait)
+MAX_RAM_WAIT_ITERATIONS = 12
+# Seconds to wait after page load before reading iframe content
+IFRAME_STABILIZATION_DELAY = 1.5
+# Seconds to wait after switching into a frame before reading content
+FRAME_SWITCH_STABILIZATION_DELAY = 0.5
 
 # LOAD CREDENTIALS
 ENV_FILE = os.path.join(SCRIPT_DIR, "env.json")
@@ -3805,6 +3826,13 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                     options.add_argument("--headless")
                     options.add_argument("--window-size=1920,1080")
 
+                # Wait for RAM to free up before launching a new browser
+                for _ in range(MAX_RAM_WAIT_ITERATIONS):
+                    if psutil.virtual_memory().percent < RAM_INIT_THRESHOLD:
+                        break
+                    w_log(f"RAM at {psutil.virtual_memory().percent}%. Waiting for memory before driver init...", "warning")
+                    time.sleep(RAM_WAIT_INTERVAL_SECONDS)
+
                 # Robust Driver Install (Optimized for Local Fallback First)
                 service = None
                 for i in range(5):
@@ -3843,8 +3871,14 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
                         break # Success!
                     except Exception as e:
-                        if "SessionNotCreatedException" in str(type(e)) or "session not created" in str(e).lower():
-                            w_log(f"Driver Version Mismatch (Attempt {i+1}). Falling back...", "warning")
+                        err_lower = str(e).lower()
+                        if "session not created" in err_lower or "chrome failed to start" in err_lower:
+                            ram_pct = psutil.virtual_memory().percent
+                            if ram_pct > 80:
+                                w_log(f"Driver Init Failed (Attempt {i+1}). Likely OOM (RAM: {ram_pct}%). Waiting 15s...", "warning")
+                                time.sleep(15)
+                            else:
+                                w_log(f"Driver Version Mismatch (Attempt {i+1}). Falling back...", "warning")
                         else:
                             w_log(f"Driver Init Error (Attempt {i+1}): {e}", "warning")
 
@@ -3953,8 +3987,8 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                     time.sleep(5)
             except: pass
 
-            if processed_count > 0 and processed_count % 10 == 0:
-                w_log("Recycling browser (10-row limit)...", "info")
+            if processed_count > 0 and processed_count % BROWSER_RECYCLE_INTERVAL == 0:
+                w_log(f"Recycling browser ({BROWSER_RECYCLE_INTERVAL}-row limit)...", "info")
                 initialize_driver_and_login()
                 current_active_client_id = None
 
@@ -4264,6 +4298,8 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                             driver.execute_script("arguments[0].click();", rows_els[best_match["index"]].find_elements(By.TAG_NAME, "td")[1])
                             wait.until(EC.presence_of_element_located((By.ID, "targetEntryForm")))
 
+                            # Wait for iframe/page to stabilize before extracting
+                            time.sleep(IFRAME_STABILIZATION_DELAY)
                             extractor = CatalystExtractor(driver.page_source)
                             res = extractor.extract()
 
@@ -4549,7 +4585,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
                          # Crash Recovery
                          err_str = str(e).lower()
-                         fatal_errors = ["invalid session", "disconnected", "symbols not available", "stacktrace", "chrome instance exited", "localhost", "connection", "timeout", "tab crashed", "httpconnectionpool", "connection aborted", "10054", "10061"]
+                         fatal_errors = ["invalid session", "disconnected", "symbols not available", "stacktrace", "chrome instance exited", "localhost", "connection", "timeout", "tab crashed", "httpconnectionpool", "connection aborted", "10054", "10061", "target frame detached", "no such frame", "chrome not reachable"]
 
                          if any(x in err_str for x in fatal_errors):
                              w_log(f"FATAL BROWSER CRASH ({err_str[:40]}...). Restarting driver...", "warning")
@@ -5066,6 +5102,8 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                                         wait.until(EC.presence_of_element_located((By.ID, "targetEntryForm")))
 
                                         # Extract
+                                        # Wait for iframe/page to stabilize before extracting
+                                        time.sleep(IFRAME_STABILIZATION_DELAY)
                                         extractor = CatalystExtractor(driver.page_source)
                                         ext_data = extractor.extract()
 
@@ -7252,6 +7290,7 @@ class UnifiedAuditController:
                             target_frame = next((f for f in iframes if "_ifr" in f.get_attribute("id") or "tiny" in f.get_attribute("id").lower()), None)
                             if target_frame:
                                 driver.switch_to.frame(target_frame)
+                                time.sleep(FRAME_SWITCH_STABILIZATION_DELAY)  # Let frame content stabilize
                                 html_src = driver.page_source
                                 soup = BeautifulSoup(html_src, 'html.parser')
 
@@ -7770,16 +7809,16 @@ class UnifiedAuditController:
                     if location_restarts > 0:
                         progress_counter.value = location_start_progress
 
-                    # Rule: 1 browser per 5 sessions (Increased density for faster processing)
-                    needed_workers = int(np.ceil(count / 5))
-                    # Allow up to 100 workers globally per location batch
-                    if needed_workers > 100: needed_workers = 100
+                    # Rule: 1 browser per SESSIONS_PER_WORKER sessions to reduce RAM pressure
+                    needed_workers = int(np.ceil(count / SESSIONS_PER_WORKER))
+                    # Cap workers to prevent OOM crashes (each Chrome instance uses ~150-300MB RAM)
+                    if needed_workers > MAX_WORKERS_PER_LOCATION: needed_workers = MAX_WORKERS_PER_LOCATION
 
                     self.log_rbt(f"Processing Location: {location} | Sessions: {count} | Workers: {needed_workers}", "info")
 
                     # --- RAM-Aware Spawning ---
                     # Lowered threshold slightly to prevent OS paging thrash with high worker counts
-                    while psutil.virtual_memory().percent > 80:
+                    while psutil.virtual_memory().percent > RAM_SPAWN_THRESHOLD:
                         self.log_rbt(f"⚠️ System RAM is high ({psutil.virtual_memory().percent}%). Waiting 30s before spawning new workers...", "warning")
                         time.sleep(30)
 
