@@ -33,6 +33,9 @@ from datetime import datetime, timedelta
 from flask import Flask, render_template, request, jsonify, Response, send_from_directory, session, redirect, render_template_string
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import zipfile
+import io
+import platform
 
 # EMAIL HANDLING
 from email.mime.multipart import MIMEMultipart
@@ -48,14 +51,108 @@ from bs4 import BeautifulSoup
 # SELENIUM AUTOMATION
 import logging
 
+def get_local_chrome_version():
+    """Gets the exact installed Chrome version string (e.g., 146.0.7680.80)"""
+    if sys.platform.startswith('win'):
+        try:
+            import winreg
+            key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Google\Chrome\BLBeacon")
+            version, _ = winreg.QueryValueEx(key, "version")
+            return version
+        except:
+            pass
+    return None
+
 def get_chrome_major_version():
+    """Legacy function for backwards compatibility - returns major version as int"""
+    full_version = get_local_chrome_version()
+    if full_version:
+        try:
+            return int(full_version.split('.')[0])
+        except:
+            pass
+    return None
+
+def download_matching_chromedriver(script_dir):
+    """
+    Fetches the exact matching ChromeDriver from Google's official Chrome for Testing JSON.
+    Returns the path to the downloaded executable.
+    """
+    local_version = get_local_chrome_version()
+    if not local_version:
+        print(Fore.RED + ">>> Could not determine local Chrome version.")
+        return None
+
+    major_version = local_version.split('.')[0]
+    print(Fore.YELLOW + f">>> Local Chrome version detected: {local_version}")
+
+    # Determine platform (win32 or win64)
+    arch = platform.machine()
+    plat = "win64" if arch.endswith('64') else "win32"
+
+    # Fetch Google's official JSON
+    url = "https://googlechromelabs.github.io/chrome-for-testing/known-good-versions-with-downloads.json"
+    print(Fore.YELLOW + f">>> Querying Google Chrome for Testing endpoints...")
     try:
-        import os, re
-        out = os.popen('reg query "HKEY_CURRENT_USER\\Software\\Google\\Chrome\\BLBeacon" /v version').read()
-        match = re.search(r'version\s+REG_SZ\s+(\d+)\.', out)
-        if match: return int(match.group(1))
-    except: pass
-    return None # Let uc automatically fallback if registry read fails
+        resp = requests.get(url, verify=False, timeout=30)
+        data = resp.json()
+    except Exception as e:
+        print(Fore.RED + f">>> Failed to fetch Chrome for Testing JSON: {e}")
+        return None
+
+    download_url = None
+
+    # 1. Try to find the EXACT version match
+    for item in data['versions']:
+        if item['version'] == local_version:
+            for dl in item['downloads'].get('chromedriver', []):
+                if dl['platform'] == plat:
+                    download_url = dl['url']
+                    break
+        if download_url: break
+
+    # 2. Fallback: Find the latest release for the same Major Version (e.g., latest 146.x)
+    if not download_url:
+        print(Fore.YELLOW + f">>> Exact version {local_version} not in JSON. Falling back to latest v{major_version}...")
+        best_match = None
+        for item in data['versions']:
+            if item['version'].startswith(f"{major_version}."):
+                best_match = item  # JSON is sorted chronologically, so last one is the newest
+
+        if best_match:
+            for dl in best_match['downloads'].get('chromedriver', []):
+                if dl['platform'] == plat:
+                    download_url = dl['url']
+                    break
+
+    if not download_url:
+        print(Fore.RED + ">>> Could not find a matching ChromeDriver download URL.")
+        return None
+
+    print(Fore.GREEN + f">>> Downloading ChromeDriver from: {download_url}")
+
+    # Download and extract the ZIP directly into memory
+    try:
+        dl_resp = requests.get(download_url, verify=False, timeout=120)
+        with zipfile.ZipFile(io.BytesIO(dl_resp.content)) as z:
+            exe_name = "chromedriver.exe"
+
+            for file_info in z.infolist():
+                if file_info.filename.endswith(exe_name):
+                    file_data = z.read(file_info.filename)
+                    out_path = os.path.join(script_dir, exe_name)
+
+                    # Write the executable to the script directory
+                    with open(out_path, 'wb') as f:
+                        f.write(file_data)
+
+                    print(Fore.GREEN + f">>> Successfully updated ChromeDriver at {out_path}")
+                    return out_path
+    except Exception as e:
+        print(Fore.RED + f">>> Failed to download/extract ChromeDriver: {e}")
+        return None
+
+    return None
 
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -3841,24 +3938,25 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                     w_log(f"RAM at {psutil.virtual_memory().percent}%. Waiting for memory before driver init...", "warning")
                     time.sleep(RAM_WAIT_INTERVAL_SECONDS)
 
-                # Robust Driver Install (Optimized for Local Fallback First)
+                # Robust Driver Install - use pre-validated DRIVER_PATH from startup
                 service = None
-                for i in range(5):
+                for i in range(3):  # Reduced attempts since driver is pre-validated
                     try:
                         if i == 0:
                             # Use the pre-validated path from startup
                             service = Service(DRIVER_PATH)
                         elif i == 1:
-                            service = Service(ChromeDriverManager().install())
-                        elif i == 2:
                             # Check for specific backup file
                             backup_path = os.path.join(SCRIPT_DIR, "chromedriver_backup.exe")
                             if os.path.exists(backup_path):
                                 service = Service(backup_path)
-                            else: continue
+                            else:
+                                time.sleep(5)
+                                continue
                         else:
+                            # Last attempt with delay
+                            service = Service(DRIVER_PATH)
                             time.sleep(5)
-                            continue
 
                         if os.name == 'nt' and service: service.creationflags = subprocess.CREATE_NO_WINDOW
 
@@ -3886,11 +3984,11 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                                 w_log(f"Driver Init Failed (Attempt {i+1}). Likely OOM (RAM: {ram_pct}%). Waiting 15s...", "warning")
                                 time.sleep(15)
                             else:
-                                w_log(f"Driver Version Mismatch (Attempt {i+1}). Falling back...", "warning")
+                                w_log(f"Driver Init Failed (Attempt {i+1}). Retrying...", "warning")
                         else:
                             w_log(f"Driver Init Error (Attempt {i+1}): {e}", "warning")
 
-                        if i == 4: raise e
+                        if i == 2: raise e  # Changed from 4 to 2 since we now have 3 attempts
                         time.sleep(2)
 
                 wait = WebDriverWait(driver, 45)
@@ -4690,13 +4788,13 @@ class CatalystMapper:
             options.add_experimental_option('excludeSwitches', ['enable-automation'])
             options.add_experimental_option('useAutomationExtension', False)
 
-            for i in range(3):
-                try:
-                    service = Service(ChromeDriverManager().install())
-                    break
-                except:
-                    if i == 2: service = Service(DRIVER_PATH)
-                    time.sleep(2)
+            # Use pre-validated DRIVER_PATH from startup
+            service = Service(DRIVER_PATH)
+            if not os.path.exists(DRIVER_PATH):
+                # Fallback to backup if available
+                backup_path = os.path.join(SCRIPT_DIR, "chromedriver_backup.exe")
+                if os.path.exists(backup_path):
+                    service = Service(backup_path)
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
             self.driver = webdriver.Chrome(service=service, options=options)
@@ -5918,17 +6016,16 @@ class UnifiedAuditController:
             options.add_experimental_option('excludeSwitches', ['enable-automation'])
             options.add_experimental_option('useAutomationExtension', False)
 
-            # Robust Service Creation with Driver Update Support
-            if force_update_driver:
-                # Force update to match current Chrome version
-                service = Service(ChromeDriverManager().install())
-            else:
-                service = Service(DRIVER_PATH)
-                try:
-                    # Attempt to update driver if local fails
-                    if not os.path.exists(DRIVER_PATH):
-                        service = Service(ChromeDriverManager().install())
-                except: pass
+            # Robust Service Creation - use pre-validated DRIVER_PATH
+            # force_update_driver parameter is now ignored since driver is updated at startup
+            service = Service(DRIVER_PATH)
+            if not os.path.exists(DRIVER_PATH):
+                # Fallback to backup if main driver is missing
+                backup_path = os.path.join(SCRIPT_DIR, "chromedriver_backup.exe")
+                if os.path.exists(backup_path):
+                    service = Service(backup_path)
+                else:
+                    raise FileNotFoundError(f"ChromeDriver not found at {DRIVER_PATH}")
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
 
@@ -6429,8 +6526,14 @@ class UnifiedAuditController:
         options.add_experimental_option('excludeSwitches', ['enable-automation'])
         options.add_experimental_option('useAutomationExtension', False)
 
-        # Automatic Driver Management for CR Downloader
-        service = Service(ChromeDriverManager().install())
+        # Use pre-validated DRIVER_PATH from startup (no need for automatic driver management)
+        service = Service(DRIVER_PATH)
+        if not os.path.exists(DRIVER_PATH):
+            # Fallback to backup if available
+            backup_path = os.path.join(SCRIPT_DIR, "chromedriver_backup.exe")
+            if os.path.exists(backup_path):
+                service = Service(backup_path)
+
         if os.name == 'nt':
              service.creationflags = subprocess.CREATE_NO_WINDOW
 
@@ -8917,57 +9020,37 @@ if __name__ == "__main__":
     global_log(Fore.CYAN + "      OTA AUDIT COMMAND CENTER INITIALIZING")
     global_log(Fore.CYAN + "="*50)
 
-    # Pre-install Driver to avoid concurrent download errors in workers
-    global_log(Fore.YELLOW + ">>> Validating Chromedriver...")
+    # Pre-install Driver using Google's Official JSON
+    global_log(Fore.YELLOW + ">>> Validating Chromedriver against official Google JSON...")
+
+    # Kill any lingering Chrome instances so the executable isn't locked
+    kill_orphan_chrome()
+
     try:
-        # Install and COPY to local path to update the fallback
-        installed_path = ChromeDriverManager().install()
-        local_path = os.path.join(SCRIPT_DIR, "chromedriver.exe")
-        backup_path = os.path.join(SCRIPT_DIR, "chromedriver_backup.exe")
+        DRIVER_PATH = os.path.join(SCRIPT_DIR, "chromedriver.exe")
+        new_driver_path = download_matching_chromedriver(SCRIPT_DIR)
 
-        # Determine if we need to copy (compare paths or just copy)
-        if os.path.abspath(installed_path) != os.path.abspath(local_path):
-            global_log(Fore.YELLOW + f">>> Updating local fallback driver at {local_path}...")
+        if new_driver_path:
+            DRIVER_PATH = new_driver_path
+
+            # Create the backup copy just like your original script did
+            backup_path = os.path.join(SCRIPT_DIR, "chromedriver_backup.exe")
             try:
-                shutil.copy2(installed_path, local_path)
-                DRIVER_PATH = local_path # Update global reference for this process
-                try: shutil.copy2(installed_path, backup_path)
-                except: pass
-            except Exception as copy_e:
-                global_log(Fore.RED + f">>> Could not copy driver (might be in use): {copy_e}", "error")
-                # Try to copy to backup instead
-                try:
-                    global_log(Fore.YELLOW + f">>> Attempting to update backup driver at {backup_path}...")
-                    shutil.copy2(installed_path, backup_path)
-                    DRIVER_PATH = backup_path
-                    global_log(Fore.GREEN + ">>> Using backup driver path for this session.")
-                except:
-                    global_log(Fore.RED + ">>> Backup driver also locked. Proceeding with existing drivers.", "error")
+                shutil.copy2(new_driver_path, backup_path)
+                global_log(Fore.GREEN + f">>> Backup driver created at {backup_path}")
+            except Exception as backup_e:
+                global_log(Fore.YELLOW + f">>> Could not create backup driver: {backup_e}")
 
-        global_log(Fore.GREEN + f">>> Driver Ready: {installed_path}")
-
-        # --- CLEAN UP OLD DRIVER CACHES ---
-        try:
-            # The installed_path looks like: C:\Users\User\.wdm\drivers\chromedriver\win64\145.0.7632.117\chromedriver-win32\chromedriver.exe
-            # We want to find the 'win64' (or 'win32') directory and delete any folder that isn't the current version.
-            version_dir = os.path.dirname(os.path.dirname(installed_path)) # e.g. ...\145.0.7632.117
-            base_cache_dir = os.path.dirname(version_dir) # e.g. ...\win64
-
-            if os.path.exists(base_cache_dir) and os.path.basename(base_cache_dir).startswith('win'):
-                current_version = os.path.basename(version_dir)
-                for item in os.listdir(base_cache_dir):
-                    item_path = os.path.join(base_cache_dir, item)
-                    if os.path.isdir(item_path) and item != current_version:
-                        try:
-                            shutil.rmtree(item_path)
-                            global_log(Fore.YELLOW + f">>> Cleaned up old cached ChromeDriver version: {item}")
-                        except Exception as e:
-                            global_log(Fore.RED + f">>> Could not delete old cache {item}: {e}", "error")
-        except Exception as e:
-            pass # Silent fail for cleanup errors
+            global_log(Fore.GREEN + f">>> Driver Ready: {DRIVER_PATH}")
+        else:
+            # Fallback to existing driver if download failed
+            if os.path.exists(DRIVER_PATH):
+                global_log(Fore.YELLOW + f">>> Using existing driver at {DRIVER_PATH}")
+            else:
+                global_log(Fore.RED + ">>> No ChromeDriver found! Application may fail to start.", "error")
 
     except Exception as e:
-        global_log(Fore.RED + f">>> Driver Update Failed: {e}. Using fallback: {DRIVER_PATH}", "error")
+        global_log(Fore.RED + f">>> Custom Driver Update Failed: {e}. Using existing fallback.", "error")
 
     # (DB Init Removed)
 
