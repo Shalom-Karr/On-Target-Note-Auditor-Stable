@@ -195,6 +195,17 @@ def wait_for_port_free(port, timeout=15):
         time.sleep(1)
     return False  # Still occupied after timeout
 
+# Error strings that indicate a dead/unrecoverable browser session
+FATAL_SESSION_ERRORS = [
+    "invalid session id",
+    "invalid session",
+    "no such window",
+    "disconnected",
+    "tab crashed",
+]
+# Seconds to wait between per-row/per-entry retries
+ROW_RETRY_DELAY = 3
+
 # LOAD CREDENTIALS
 ENV_FILE = os.path.join(SCRIPT_DIR, "env.json")
 env_config = {}
@@ -5234,8 +5245,8 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
 
               except Exception as e:
                 if _sched_attempt < 2:
-                    w_log(f"Row {res.get('Id', 'Unknown')} failed (attempt {_sched_attempt + 1}): {e}. Retrying in 3s...", "warning")
-                    time.sleep(3)
+                    w_log(f"Row {res.get('Id', 'Unknown')} failed (attempt {_sched_attempt + 1}): {e}. Retrying in {ROW_RETRY_DELAY}s...", "warning")
+                    time.sleep(ROW_RETRY_DELAY)
                     try:
                         driver.refresh()
                     except Exception:
@@ -7128,7 +7139,8 @@ class UnifiedAuditController:
         with ThreadPoolExecutor(max_workers=10) as executor:
             for idx, entry_id in enumerate(unique_ids):
                 if idx >= 1500: break
-                try:
+                for _bcba_attempt in range(3):  # up to 2 retries per entry
+                 try:
                     self.log_bcba(f"[{idx+1}/{len(unique_ids)}] Extracting {entry_id}...", "info")
                     driver.execute_script("window.open('');")
                     driver.switch_to.window(driver.window_handles[-1])
@@ -7389,12 +7401,33 @@ class UnifiedAuditController:
 
                     driver.close()
                     driver.switch_to.window(driver.window_handles[0])
-                except Exception as e:
-                    self.log_bcba(f"Fatal error on {entry_id}: {e}", "error")
-                    try:
-                        if len(driver.window_handles) > 1: driver.close()
-                        driver.switch_to.window(driver.window_handles[0])
-                    except: pass
+                    break  # Entry processed successfully — exit retry loop
+                 except Exception as e:
+                    err_str = str(e).lower()
+                    fatal_session_errors = FATAL_SESSION_ERRORS
+                    is_session_fatal = any(x in err_str for x in fatal_session_errors)
+
+                    if is_session_fatal and _bcba_attempt < 2:
+                        self.log_bcba(f"Session lost on {entry_id} (attempt {_bcba_attempt + 1}). Re-initializing driver...", "warning")
+                        try:
+                            self.setup_driver_and_login()
+                            driver = self.driver
+                        except Exception as reinit_e:
+                            self.log_bcba(f"Driver re-init failed: {reinit_e}. Skipping {entry_id}.", "error")
+                            break
+                    elif _bcba_attempt < 2:
+                        self.log_bcba(f"Fatal error on {entry_id} (attempt {_bcba_attempt + 1}): {e}. Retrying...", "error")
+                        try:
+                            if len(driver.window_handles) > 1: driver.close()
+                            driver.switch_to.window(driver.window_handles[0])
+                        except: pass
+                        time.sleep(2)
+                    else:
+                        self.log_bcba(f"Fatal error on {entry_id}: {e}", "error")
+                        try:
+                            if len(driver.window_handles) > 1: driver.close()
+                            driver.switch_to.window(driver.window_handles[0])
+                        except: pass
 
             # Wait for all futures to complete
             for future in as_completed(futures):
