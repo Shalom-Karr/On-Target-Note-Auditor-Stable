@@ -3773,6 +3773,14 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                 # Random stagger for login
                 time.sleep(secrets.choice([1, 2, 3, 5, 8]))
 
+                # RAM-aware guard: wait if system memory is critically low
+                for _ram_wait in range(12):  # up to 60 seconds
+                    ram_pct = psutil.virtual_memory().percent
+                    if ram_pct < 85:
+                        break
+                    w_log(f"RAM at {ram_pct}%. Waiting 5s before launching Chrome...", "warning")
+                    time.sleep(5)
+
                 options = webdriver.ChromeOptions()
                 options.page_load_strategy = 'eager'
                 options.add_argument("--audit-bot-id=ota-main")
@@ -4297,6 +4305,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                             rows_els = driver.find_elements(By.CLASS_NAME, "soapNoteResponseData")
                             driver.execute_script("arguments[0].click();", rows_els[best_match["index"]].find_elements(By.TAG_NAME, "td")[1])
                             wait.until(EC.presence_of_element_located((By.ID, "targetEntryForm")))
+                            time.sleep(1.5)
 
                             # Wait for iframe/page to stabilize before extracting
                             time.sleep(IFRAME_STABILIZATION_DELAY)
@@ -5100,6 +5109,7 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                                         # Click into note
                                         driver.execute_script("arguments[0].click();", r_el.find_elements(By.TAG_NAME, "td")[1])
                                         wait.until(EC.presence_of_element_located((By.ID, "targetEntryForm")))
+                                        time.sleep(1.5)
 
                                         # Extract
                                         # Wait for iframe/page to stabilize before extracting
