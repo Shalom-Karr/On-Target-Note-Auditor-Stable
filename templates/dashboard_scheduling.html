@@ -200,6 +200,8 @@
         const tbody = document.querySelector('#dataTable tbody');
         let total = 0, found = 0, missing = 0;
         let rowData = {};
+        let schedSessionIndex = 0; // history index for SSE deduplication
+        let _schedRowCounter = 0; // monotonically increasing row ID counter (avoids Date.now collisions)
 
         function log(msg) {
             const div = document.createElement('div');
@@ -296,61 +298,71 @@
         }
         window.onclick = (e) => { if (e.target == document.getElementById('detailModal')) closeModal(); }
 
-        const evtSource = new EventSource("/stream/scheduling");
-        evtSource.onmessage = function(e) {
-            const data = JSON.parse(e.data);
-            
-            if (data.msg) {
-                log(data.msg);
+        // Helper to build a scheduling row from an extracted item
+        function buildSchedRow(ex) {
+            const rowId = 'sched_' + (++_schedRowCounter);
+            rowData[rowId] = ex;
+            let statusHtml = '';
+            if (ex.CAT_Status.includes("NOTE FOUND")) {
+                found++;
+                statusHtml = '<span class="badge-status status-found">NOTE FOUND</span>';
+            } else {
+                missing++;
+                statusHtml = '<span class="badge-status status-missing">NO NOTE</span>';
             }
-
-            if (data.extracted) {
-                const ex = data.extracted;
-                total++;
-                
-                // Store for Modal
-                const rowId = 'sched_' + Date.now() + Math.random().toString(36).substr(2, 5);
-                rowData[rowId] = ex;
-
-                let statusHtml = '';
-                if (ex.CAT_Status.includes("NOTE FOUND")) {
-                    found++;
-                    statusHtml = '<span class="badge-status status-found">NOTE FOUND</span>';
-                } else {
-                    missing++;
-                    statusHtml = '<span class="badge-status status-missing">NO NOTE</span>';
-                }
-
-                // AI Risk Badge
-                let riskHtml = '<span style="color:#555;">--</span>';
-                if (ex.AI_Risk) {
-                    if (ex.AI_Risk >= 4) riskHtml = `<span style="color:var(--danger); font-weight:bold;">LEVEL ${ex.AI_Risk}</span>`;
-                    else if (ex.AI_Risk == 3) riskHtml = `<span style="color:var(--warning); font-weight:bold;">LEVEL ${ex.AI_Risk}</span>`;
-                    else riskHtml = `<span style="color:var(--success); font-weight:bold;">LEVEL ${ex.AI_Risk}</span>`;
-                }
-
-                updateStats();
-
-                const row = `
-                    <tr>
-                        <td style="font-family:monospace; color:var(--text-muted);">${ex.Audit_Timestamp || '--:--:--'}</td>
-                        <td><button class="btn btn-secondary" style="padding:4px 8px; margin:0;" onclick="showDetails('${rowId}')">View</button></td>
-                        <td style="font-weight:600;">${ex.ClientFirstName} ${ex.ClientLastName}</td>
-                        <td>${ex.ProviderFirstName} ${ex.ProviderLastName}</td>
-                        <td>${ex.DateOfService}</td>
-                        <td style="font-family:monospace; font-size:0.75rem;">${ex.TimeWorkedFrom}</td>
-                        <td style="font-family:monospace; font-size:0.75rem;">${ex.TimeWorkedTo}</td>
-                        <td><span class="badge-level-7">LEVEL 7</span></td>
-                        <td>${statusHtml}</td>
-                        <td>${riskHtml}</td>
-                        <td>
-                            <button class="btn btn-secondary" style="padding:4px 8px; margin:0; border-color:var(--primary); color:var(--primary);" onclick="showDetails('${rowId}')">Details</button>
-                        </td>
-                    </tr>
-                `;
-                tbody.insertAdjacentHTML('afterbegin', row);
+            let riskHtml = '<span style="color:#555;">--</span>';
+            if (ex.AI_Risk) {
+                if (ex.AI_Risk >= 4) riskHtml = `<span style="color:var(--danger); font-weight:bold;">LEVEL ${ex.AI_Risk}</span>`;
+                else if (ex.AI_Risk == 3) riskHtml = `<span style="color:var(--warning); font-weight:bold;">LEVEL ${ex.AI_Risk}</span>`;
+                else riskHtml = `<span style="color:var(--success); font-weight:bold;">LEVEL ${ex.AI_Risk}</span>`;
             }
-        };
+            total++;
+            return `<tr>
+                <td style="font-family:monospace; color:var(--text-muted);">${ex.Audit_Timestamp || '--:--:--'}</td>
+                <td><button class="btn btn-secondary" style="padding:4px 8px; margin:0;" onclick="showDetails('${rowId}')">View</button></td>
+                <td style="font-weight:600;">${ex.ClientFirstName} ${ex.ClientLastName}</td>
+                <td>${ex.ProviderFirstName} ${ex.ProviderLastName}</td>
+                <td>${ex.DateOfService}</td>
+                <td style="font-family:monospace; font-size:0.75rem;">${ex.TimeWorkedFrom}</td>
+                <td style="font-family:monospace; font-size:0.75rem;">${ex.TimeWorkedTo}</td>
+                <td><span class="badge-level-7">LEVEL 7</span></td>
+                <td>${statusHtml}</td>
+                <td>${riskHtml}</td>
+                <td><button class="btn btn-secondary" style="padding:4px 8px; margin:0; border-color:var(--primary); color:var(--primary);" onclick="showDetails('${rowId}')">Details</button></td>
+            </tr>`;
+        }
+
+        // AJAX session replay: load existing rows in bulk, then connect SSE for live updates only
+        async function loadSchedSessionData() {
+            try {
+                const res = await fetch('/api/get_session_data?type=scheduling');
+                const session = await res.json();
+                schedSessionIndex = session.session_index || 0;
+                if (session.items && session.items.length > 0) {
+                    const rowHtmlParts = [];
+                    session.items.forEach(item => {
+                        rowHtmlParts.push(buildSchedRow(item.extracted));
+                    });
+                    tbody.innerHTML = rowHtmlParts.join('');
+                    updateStats();
+                }
+            } catch(err) {
+                console.log("Scheduling session replay error:", err);
+            }
+            // Connect SSE from current history index to avoid replaying loaded rows
+            const evtSource = new EventSource('/stream/scheduling?from=' + schedSessionIndex);
+            evtSource.onmessage = function(e) {
+                if (!e.data || e.data.trim() === ": keep-alive") return;
+                const data = JSON.parse(e.data);
+                if (data.msg) { log(data.msg); }
+                if (data.extracted) {
+                    tbody.insertAdjacentHTML('afterbegin', buildSchedRow(data.extracted));
+                    updateStats();
+                }
+            };
+            evtSource.onerror = function() { console.log("Scheduling SSE connection error, will retry."); };
+        }
+        loadSchedSessionData();
 
         function updateStats() {
             document.getElementById('totalCnt').innerText = total;
