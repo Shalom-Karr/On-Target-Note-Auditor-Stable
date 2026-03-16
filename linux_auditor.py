@@ -5276,7 +5276,7 @@ class UnifiedAuditController:
         BOT_PROFILE = os.path.join(SCRIPT_DIR, "bot_profile")
         EXT_PATH = os.path.abspath(os.path.join(SCRIPT_DIR, "capsolver_extension"))
 
-        def create_driver(clean_profile=False):
+        def create_driver(clean_profile=False, force_update_driver=False):
             options = uc.ChromeOptions()
             options.page_load_strategy = 'eager'
             options.add_argument("--audit-bot-id=ota-unified")
@@ -5299,13 +5299,17 @@ class UnifiedAuditController:
             prefs = {"download.default_directory": RBT_DOWNLOADS, "download.prompt_for_download": False}
             options.add_experimental_option("prefs", prefs)
 
-            # Robust Service Creation
-            service = Service(DRIVER_PATH)
-            try:
-                # Attempt to update driver if local fails
-                if not os.path.exists(DRIVER_PATH):
-                    service = Service(ChromeDriverManager().install())
-            except: pass
+            # Robust Service Creation with Driver Update Support
+            if force_update_driver:
+                # Force update to match current Chrome version
+                service = Service(ChromeDriverManager().install())
+            else:
+                service = Service(DRIVER_PATH)
+                try:
+                    # Attempt to update driver if local fails
+                    if not os.path.exists(DRIVER_PATH):
+                        service = Service(ChromeDriverManager().install())
+                except: pass
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
 
@@ -5315,18 +5319,49 @@ class UnifiedAuditController:
 
             return drv
 
-        # Attempt 1: Standard Profile
-        try:
-            self.driver = create_driver(clean_profile=False)
-        except Exception as e:
-            self.log_bcba(f"Driver Crash with Profile (Attempt 1): {e}", "warning")
+        # Multi-attempt retry with automatic driver updates and profile recovery
+        driver_created = False
+        for attempt in range(4):
             try:
-                # Attempt 2: Clean Profile (Corruption Recovery)
-                self.log_bcba("Retrying with TEMPORARY profile...", "warning")
-                self.driver = create_driver(clean_profile=True)
-            except Exception as e2:
-                self.log_bcba(f"Critical Driver Failure: {e2}", "error")
-                return False
+                if attempt == 0:
+                    # Attempt 1: Standard Profile with Local Driver
+                    self.driver = create_driver(clean_profile=False, force_update_driver=False)
+                elif attempt == 1:
+                    # Attempt 2: Standard Profile with Updated Driver (version mismatch fix)
+                    self.log_bcba("Updating ChromeDriver to match browser version...", "warning")
+                    self.driver = create_driver(clean_profile=False, force_update_driver=True)
+                elif attempt == 2:
+                    # Attempt 3: Clean Profile with Local Driver (profile corruption recovery)
+                    self.log_bcba("Retrying with TEMPORARY profile...", "warning")
+                    self.driver = create_driver(clean_profile=True, force_update_driver=False)
+                else:
+                    # Attempt 4: Clean Profile with Updated Driver (combined recovery)
+                    self.log_bcba("Final attempt: Clean profile + Updated driver...", "warning")
+                    self.driver = create_driver(clean_profile=True, force_update_driver=True)
+
+                driver_created = True
+                break
+            except Exception as e:
+                error_str = str(e).lower()
+                self.log_bcba(f"Driver Crash with Profile (Attempt {attempt + 1}): {e}", "warning")
+
+                # Check if this is a version mismatch error
+                if "session not created" in error_str or "sessionnotcreatedexception" in error_str:
+                    if "version" in error_str or "chromedriver" in error_str:
+                        # Version mismatch detected - skip to driver update attempt
+                        if attempt == 0:
+                            continue
+
+                # If this is the last attempt, log critical failure
+                if attempt == 3:
+                    self.log_bcba(f"Critical Driver Failure after all attempts: {e}", "error")
+                    return False
+
+                time.sleep(2)  # Brief pause between attempts
+
+        if not driver_created:
+            self.log_bcba("Failed to create driver after all attempts", "error")
+            return False
 
         wait = WebDriverWait(self.driver, 45)
 
