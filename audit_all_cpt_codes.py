@@ -46,18 +46,7 @@ from email.utils import formataddr
 from bs4 import BeautifulSoup
 
 # SELENIUM AUTOMATION
-import undetected_chromedriver as uc
 import logging
-
-# Suppress undetected_chromedriver spam (version_main warnings and WinError 6 on exit)
-logging.getLogger('undetected_chromedriver').setLevel(logging.CRITICAL)
-_original_uc_del = uc.Chrome.__del__
-def _safe_uc_del(self):
-    try:
-        _original_uc_del(self)
-    except Exception:
-        pass
-uc.Chrome.__del__ = _safe_uc_del
 
 def get_chrome_major_version():
     try:
@@ -170,7 +159,7 @@ def kill_orphan_chrome():
     for proc in psutil.process_iter(['pid', 'name']):
         try:
             name = (proc.info['name'] or '').lower()
-            if name in ('chrome.exe', 'chromedriver.exe', 'undetected_chromedriver.exe'):
+            if name in ('chrome.exe', 'chromedriver.exe'):
                 proc.kill()
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
@@ -3763,7 +3752,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                 # Random stagger for login
                 time.sleep(secrets.choice([1, 2, 3, 5, 8]))
 
-                options = uc.ChromeOptions()
+                options = webdriver.ChromeOptions()
                 options.page_load_strategy = 'eager'
                 options.add_argument("--audit-bot-id=ota-main")
                 options.add_argument("--start-maximized")
@@ -3791,6 +3780,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                 options.add_argument("--safebrowsing-disable-auto-update")
                 options.add_argument("--password-store=basic")
                 options.add_argument("--use-mock-keychain")
+                options.add_argument("--disable-blink-features=AutomationControlled")
 
                 # Block Images via Prefs
                 prefs = {
@@ -3798,6 +3788,8 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                     "profile.default_content_setting_values.notifications": 2,
                 }
                 options.add_experimental_option("prefs", prefs)
+                options.add_experimental_option('excludeSwitches', ['enable-automation'])
+                options.add_experimental_option('useAutomationExtension', False)
 
                 # Extreme Headless Optimization (Saves ~100MB RAM per worker)
                 options.add_argument("--disable-gpu-compositing")
@@ -3834,7 +3826,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
                         if os.name == 'nt' and service: service.creationflags = subprocess.CREATE_NO_WINDOW
 
-                        driver = uc.Chrome(options=options, version_main=get_chrome_major_version())
+                        driver = webdriver.Chrome(service=service, options=options)
 
                         # --- AGGRESSIVE RESOURCE BLOCKING VIA CDP ---
                         try:
@@ -4638,7 +4630,7 @@ class CatalystMapper:
                 try: os.remove(f)
                 except: pass
 
-            options = uc.ChromeOptions()
+            options = webdriver.ChromeOptions()
             options.page_load_strategy = 'eager'
             options.add_argument("--audit-bot-id=ota-main")
             options.add_argument("--start-maximized")
@@ -4646,9 +4638,12 @@ class CatalystMapper:
             options.add_argument("--disable-dev-shm-usage")
             options.add_argument("--disable-gpu")
             options.add_argument("--disable-extensions")
+            options.add_argument("--disable-blink-features=AutomationControlled")
 
             prefs = {"download.default_directory": RBT_DOWNLOADS, "download.prompt_for_download": False}
             options.add_experimental_option("prefs", prefs)
+            options.add_experimental_option('excludeSwitches', ['enable-automation'])
+            options.add_experimental_option('useAutomationExtension', False)
 
             for i in range(3):
                 try:
@@ -4659,7 +4654,7 @@ class CatalystMapper:
                     time.sleep(2)
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
-            self.driver = uc.Chrome(options=options, version_main=get_chrome_major_version())
+            self.driver = webdriver.Chrome(service=service, options=options)
             wait = WebDriverWait(self.driver, 45)
 
             # Login
@@ -4747,16 +4742,19 @@ class CatalystMapper:
         self.log(f"Attempting to fix {len(missing_list)} missing Catalyst IDs...", "info")
 
         try:
-            options = uc.ChromeOptions()
+            options = webdriver.ChromeOptions()
 
             options.add_argument("--audit-bot-id=ota-fixer")
             options.add_argument("--start-maximized")
             options.add_argument("--no-sandbox")
             options.add_argument("--disable-dev-shm-usage")
+            options.add_argument("--disable-blink-features=AutomationControlled")
+            options.add_experimental_option('excludeSwitches', ['enable-automation'])
+            options.add_experimental_option('useAutomationExtension', False)
 
             service = Service(DRIVER_PATH)
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
-            self.driver = uc.Chrome(options=options, version_main=get_chrome_major_version())
+            self.driver = webdriver.Chrome(service=service, options=options)
             wait = WebDriverWait(self.driver, 20)
 
             # Login
@@ -4909,7 +4907,7 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
             try: driver.quit()
             except: pass
 
-        options = uc.ChromeOptions()
+        options = webdriver.ChromeOptions()
 
         options.add_argument("--audit-bot-id=ota-sched")
         options.add_argument("--start-maximized")
@@ -4917,13 +4915,16 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
         options.add_argument("--no-sandbox")
         options.add_argument("--disable-dev-shm-usage")
         options.add_argument("--disable-gpu")
+        options.add_argument("--disable-blink-features=AutomationControlled")
+        options.add_experimental_option('excludeSwitches', ['enable-automation'])
+        options.add_experimental_option('useAutomationExtension', False)
         if headless:
             options.add_argument("--headless=new")
 
         service = Service(driver_path)
         if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
 
-        driver = uc.Chrome(options=options, version_main=get_chrome_major_version())
+        driver = webdriver.Chrome(service=service, options=options)
         wait = WebDriverWait(driver, 30)
 
         # Login
@@ -5844,20 +5845,18 @@ class UnifiedAuditController:
         self.log_bcba("Launching Shared Driver...", "info")
 
         BOT_PROFILE = os.path.join(SCRIPT_DIR, "bot_profile")
-        EXT_PATH = os.path.abspath(os.path.join(SCRIPT_DIR, "capsolver_extension"))
 
         def create_driver(clean_profile=False):
-            options = uc.ChromeOptions()
+            options = webdriver.ChromeOptions()
             options.page_load_strategy = 'eager'
             options.add_argument("--audit-bot-id=ota-unified")
             options.add_argument("--start-maximized")
             options.add_argument("--remote-debugging-port=9222") # Stability Fix
             options.add_argument("--no-sandbox")
             options.add_argument("--disable-dev-shm-usage")
+            options.add_argument("--disable-blink-features=AutomationControlled")
 
-            # Add Extension
-            options.add_argument(f"--load-extension={EXT_PATH}")
-
+            # CapSolver extension is pre-installed in the bot_profile directory
             if not clean_profile:
                 options.add_argument(f"--user-data-dir={BOT_PROFILE}")
             else:
@@ -5865,11 +5864,11 @@ class UnifiedAuditController:
                 temp_profile = os.path.join(SCRIPT_DIR, "temp_profile_" + str(int(time.time())))
                 options.add_argument(f"--user-data-dir={temp_profile}")
 
-            # options.add_experimental_option('useAutomationExtension', False)
-
             # Set Download Preferences
             prefs = {"download.default_directory": RBT_DOWNLOADS, "download.prompt_for_download": False}
             options.add_experimental_option("prefs", prefs)
+            options.add_experimental_option('excludeSwitches', ['enable-automation'])
+            options.add_experimental_option('useAutomationExtension', False)
 
             # Robust Service Creation
             service = Service(DRIVER_PATH)
@@ -5881,7 +5880,7 @@ class UnifiedAuditController:
 
             if os.name == 'nt': service.creationflags = subprocess.CREATE_NO_WINDOW
 
-            return uc.Chrome(options=options)
+            return webdriver.Chrome(service=service, options=options)
 
         # Attempt 1: Standard Profile
         try:
@@ -6325,31 +6324,30 @@ class UnifiedAuditController:
 
         # Setup driver
         BOT_PROFILE = os.path.join(SCRIPT_DIR, "bot_profile")
-        EXT_PATH = os.path.abspath(os.path.join(SCRIPT_DIR, "capsolver_extension"))
 
-        options = uc.ChromeOptions()
+        options = webdriver.ChromeOptions()
 
         options.add_argument("--audit-bot-id=ota-main") # Tag for safe cleanup
         options.add_argument("--start-maximized")
         options.add_argument("--no-sandbox")
         options.add_argument("--disable-dev-shm-usage")
         options.add_argument("--disable-gpu")
+        options.add_argument("--disable-blink-features=AutomationControlled")
 
-        # Add Extension and Profile Persistence
-        options.add_argument(f"--load-extension={EXT_PATH}")
+        # CapSolver extension is pre-installed in the bot_profile directory
         options.add_argument(f"--user-data-dir={BOT_PROFILE}")
-
-        # options.add_experimental_option('useAutomationExtension', False)
 
         prefs = {"download.default_directory": RBT_DOWNLOADS, "download.prompt_for_download": False}
         options.add_experimental_option("prefs", prefs)
+        options.add_experimental_option('excludeSwitches', ['enable-automation'])
+        options.add_experimental_option('useAutomationExtension', False)
 
         # Automatic Driver Management for CR Downloader
         service = Service(ChromeDriverManager().install())
         if os.name == 'nt':
              service.creationflags = subprocess.CREATE_NO_WINDOW
 
-        driver = uc.Chrome(options=options, version_main=get_chrome_major_version())
+        driver = webdriver.Chrome(service=service, options=options)
 
         driver.set_page_load_timeout(90)
         wait = WebDriverWait(driver, 45)
@@ -8373,59 +8371,98 @@ class UnifiedAuditController:
 
         url = f"https://members.centralreach.com/#scheduling/list/?convertedStatus=notconverted&startDate={start_d}&endDate={end_d}&codeLabels=66188&pageSize=150"
 
-        driver.get(url)
-        time.sleep(8)
+        for attempt in range(3):
+            try:
+                if attempt > 0:
+                    self.log_rbt(f"[SCHEDULING] Export attempt {attempt + 1}/3...", "warning")
 
-        # Export
-        try:
-            export_btn = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[title='Export based on current filters']")))
-            driver.execute_script("arguments[0].click();", export_btn)
-            time.sleep(1)
-            csv_opt = driver.find_element(By.XPATH, "//a[contains(text(), 'CSV')]")
-            driver.execute_script("arguments[0].click();", csv_opt)
-        except Exception as e:
-            self.log_rbt(f"[SCHEDULING] Export Button Error: {e}", "error")
-            return None
+                # Re-login check
+                try:
+                    if "login" in driver.current_url.lower():
+                        self.log_rbt("[SCHEDULING] Session expired. Re-logging in...", "warning")
+                        if not self.setup_driver_and_login():
+                            self.log_rbt("[SCHEDULING] Fatal Login Failure. Aborting.", "error")
+                            return None
+                        driver = self.driver
+                        wait = WebDriverWait(driver, 30)
+                except Exception:
+                    pass
 
-        time.sleep(15)
+                driver.get(url)
+                time.sleep(8)
 
-        # Download from Files
-        today = datetime.now().strftime('%m/%d/%Y')
-        files_url = f"https://members.centralreach.com/#resources/?creationDate=bt%7C{urllib.parse.quote(today)}%7C{urllib.parse.quote(today)}&originModule=scheduling"
-        driver.get(files_url)
+                # Export
+                try:
+                    export_btn = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[title='Export based on current filters']")))
+                    driver.execute_script("arguments[0].click();", export_btn)
+                    time.sleep(1)
+                    csv_opt = driver.find_element(By.XPATH, "//a[contains(text(), 'CSV')]")
+                    driver.execute_script("arguments[0].click();", csv_opt)
+                except Exception as e:
+                    self.log_rbt(f"[SCHEDULING] Export Button Error: {e}", "error")
+                    if attempt < 2:
+                        self.log_rbt(f"[SCHEDULING] Retrying in {ROW_RETRY_DELAY}s...", "warning")
+                        time.sleep(ROW_RETRY_DELAY)
+                    continue
 
-        try:
-            id_cell = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "div[col-id='id']")))
-            res_id = id_cell.text.strip()
-            driver.get(f"https://members.centralreach.com/#resources/details/?id={res_id}")
-            dl_btn = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[data-testid='resource-downloadfile-button']")))
-            driver.execute_script("arguments[0].click();", dl_btn)
+                # Wait for CentralReach to generate the export file (25s gives more headroom than the
+                # previous 15s, which was causing the export to not appear in Resources on slower runs)
+                time.sleep(25)
 
-            s3_link = wait.until(EC.presence_of_element_located((By.XPATH, "//a[contains(@href, 's3.amazonaws.com')]"))).get_attribute("href")
-
-            # Open in a separate tab as requested and do a full refresh
-            driver.execute_script(f"window.open('{s3_link}');")
-            time.sleep(5)
-
-            # Verify file on disk
-            downloaded_file = None
-            for _ in range(60):
-                files = glob.glob(os.path.join(RBT_DOWNLOADS, "*.csv"))
-                if files and not any(f.endswith('.crdownload') for f in files):
-                    downloaded_file = max(files, key=os.path.getmtime)
-                    break
-                time.sleep(1)
-
-            if downloaded_file:
-                self.log_rbt(f"[SCHEDULING] Downloaded: {os.path.basename(downloaded_file)}", "success")
-                # Perform full refresh of the original tab
+                # Download from Files
+                today = datetime.now().strftime('%m/%d/%Y')
+                files_url = f"https://members.centralreach.com/#resources/?creationDate=bt%7C{urllib.parse.quote(today)}%7C{urllib.parse.quote(today)}&originModule=scheduling"
                 driver.get(files_url)
-                return downloaded_file
 
-            return None
-        except Exception as e:
-            self.log_rbt(f"[SCHEDULING] Download Error: {e}", "error")
-            return None
+                try:
+                    id_cell = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "div[col-id='id']")))
+                    res_id = id_cell.text.strip()
+                except Exception:
+                    self.log_rbt("[SCHEDULING] File not found in Resources. Export may have timed out.", "warning")
+                    if attempt < 2:
+                        time.sleep(ROW_RETRY_DELAY)
+                    continue
+
+                driver.get(f"https://members.centralreach.com/#resources/details/?id={res_id}")
+                dl_btn = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "button[data-testid='resource-downloadfile-button']")))
+                driver.execute_script("arguments[0].click();", dl_btn)
+
+                s3_link = wait.until(EC.presence_of_element_located((By.XPATH, "//a[contains(@href, 's3.amazonaws.com')]"))).get_attribute("href")
+
+                # Use REQUESTS with Selenium Cookies (avoids fragile browser tab download)
+                dl_session = requests.Session()
+                for cookie in driver.get_cookies():
+                    dl_session.cookies.set(cookie['name'], cookie['value'])
+
+                # 5 retries with exponential back-off; mirrors run_rbt_export() download logic
+                retries = Retry(total=5, backoff_factor=1, status_forcelist=[500, 502, 503, 504])
+                dl_session.mount('https://', HTTPAdapter(max_retries=retries))
+
+                r = dl_session.get(s3_link, stream=True, timeout=60)
+                fname = os.path.join(RBT_DOWNLOADS, f"scheduling_export_{int(time.time())}.csv")
+                with open(fname, 'wb') as f:
+                    for chunk in r.iter_content(chunk_size=8192):
+                        f.write(chunk)
+
+                self.log_rbt(f"[SCHEDULING] Downloaded: {os.path.basename(fname)}", "success")
+                return fname
+
+            except Exception as e:
+                self.log_rbt(f"[SCHEDULING] Download Error: {e}", "error")
+                if any(err in str(e).lower() for err in ["disconnected", "invalid session", "tab crashed", "no such window", "no such session"]):
+                    self.log_rbt("[SCHEDULING] Fatal session error. Restarting driver...", "error")
+                    try:
+                        self.setup_driver_and_login()
+                        driver = self.driver
+                        wait = WebDriverWait(driver, 30)
+                    except Exception:
+                        pass
+                if attempt < 2:
+                    self.log_rbt(f"[SCHEDULING] Retrying in {ROW_RETRY_DELAY}s...", "warning")
+                    time.sleep(ROW_RETRY_DELAY)
+
+        self.log_rbt("[SCHEDULING] Export Failed. Skipping Scheduling Audit.", "error")
+        return None
 
     def process_scheduling_file(self, csv_path, target_locations=None):
         try:
