@@ -191,6 +191,9 @@ FATAL_SESSION_ERRORS = [
     "no such window",
     "disconnected",
     "tab crashed",
+    "target frame detached",
+    "no such frame",
+    "chrome not reachable",
 ]
 # Seconds to wait between per-row/per-entry retries
 ROW_RETRY_DELAY = 3
@@ -3752,6 +3755,14 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                 # Random stagger for login
                 time.sleep(secrets.choice([1, 2, 3, 5, 8]))
 
+                # RAM-aware guard: wait if system memory is critically low
+                for _ram_wait in range(12):  # up to 60 seconds
+                    ram_pct = psutil.virtual_memory().percent
+                    if ram_pct < 85:
+                        break
+                    w_log(f"RAM at {ram_pct}%. Waiting 5s before launching Chrome...", "warning")
+                    time.sleep(5)
+
                 options = webdriver.ChromeOptions()
                 options.page_load_strategy = 'eager'
                 options.add_argument("--audit-bot-id=ota-main")
@@ -3844,7 +3855,12 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                         break # Success!
                     except Exception as e:
                         if "SessionNotCreatedException" in str(type(e)) or "session not created" in str(e).lower():
-                            w_log(f"Driver Version Mismatch (Attempt {i+1}). Falling back...", "warning")
+                            ram_pct = psutil.virtual_memory().percent
+                            if ram_pct > 80:
+                                w_log(f"Driver Init Failed (Attempt {i+1}). RAM: {ram_pct}% — likely OOM. Waiting 10s...", "warning")
+                                time.sleep(10)
+                            else:
+                                w_log(f"Driver Version Mismatch (Attempt {i+1}). Falling back...", "warning")
                         else:
                             w_log(f"Driver Init Error (Attempt {i+1}): {e}", "warning")
 
@@ -3953,8 +3969,8 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                     time.sleep(5)
             except: pass
 
-            if processed_count > 0 and processed_count % 10 == 0:
-                w_log("Recycling browser (10-row limit)...", "info")
+            if processed_count > 0 and processed_count % 30 == 0:
+                w_log("Recycling browser (30-row limit)...", "info")
                 initialize_driver_and_login()
                 current_active_client_id = None
 
@@ -4263,6 +4279,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                             rows_els = driver.find_elements(By.CLASS_NAME, "soapNoteResponseData")
                             driver.execute_script("arguments[0].click();", rows_els[best_match["index"]].find_elements(By.TAG_NAME, "td")[1])
                             wait.until(EC.presence_of_element_located((By.ID, "targetEntryForm")))
+                            time.sleep(1.5)
 
                             extractor = CatalystExtractor(driver.page_source)
                             res = extractor.extract()
@@ -4549,7 +4566,7 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
                          # Crash Recovery
                          err_str = str(e).lower()
-                         fatal_errors = ["invalid session", "disconnected", "symbols not available", "stacktrace", "chrome instance exited", "localhost", "connection", "timeout", "tab crashed", "httpconnectionpool", "connection aborted", "10054", "10061"]
+                         fatal_errors = ["invalid session", "disconnected", "symbols not available", "stacktrace", "chrome instance exited", "localhost", "connection", "timeout", "tab crashed", "httpconnectionpool", "connection aborted", "10054", "10061", "target frame detached", "no such frame", "chrome not reachable"]
 
                          if any(x in err_str for x in fatal_errors):
                              w_log(f"FATAL BROWSER CRASH ({err_str[:40]}...). Restarting driver...", "warning")
@@ -5064,6 +5081,7 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                                         # Click into note
                                         driver.execute_script("arguments[0].click();", r_el.find_elements(By.TAG_NAME, "td")[1])
                                         wait.until(EC.presence_of_element_located((By.ID, "targetEntryForm")))
+                                        time.sleep(1.5)
 
                                         # Extract
                                         extractor = CatalystExtractor(driver.page_source)
@@ -7252,6 +7270,7 @@ class UnifiedAuditController:
                             target_frame = next((f for f in iframes if "_ifr" in f.get_attribute("id") or "tiny" in f.get_attribute("id").lower()), None)
                             if target_frame:
                                 driver.switch_to.frame(target_frame)
+                                time.sleep(0.5)
                                 html_src = driver.page_source
                                 soup = BeautifulSoup(html_src, 'html.parser')
 
@@ -7770,8 +7789,8 @@ class UnifiedAuditController:
                     if location_restarts > 0:
                         progress_counter.value = location_start_progress
 
-                    # Rule: 1 browser per 5 sessions (Increased density for faster processing)
-                    needed_workers = int(np.ceil(count / 5))
+                    # Rule: 1 browser per 30 sessions
+                    needed_workers = int(np.ceil(count / 30))
                     # Allow up to 100 workers globally per location batch
                     if needed_workers > 100: needed_workers = 100
 
@@ -7779,7 +7798,7 @@ class UnifiedAuditController:
 
                     # --- RAM-Aware Spawning ---
                     # Lowered threshold slightly to prevent OS paging thrash with high worker counts
-                    while psutil.virtual_memory().percent > 80:
+                    while psutil.virtual_memory().percent > 70:
                         self.log_rbt(f"⚠️ System RAM is high ({psutil.virtual_memory().percent}%). Waiting 30s before spawning new workers...", "warning")
                         time.sleep(30)
 
