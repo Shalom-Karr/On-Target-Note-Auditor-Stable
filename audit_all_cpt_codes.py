@@ -8714,7 +8714,7 @@ class UnifiedAuditController:
                 time.sleep(25)
 
                 # Download from Files — navigate to Resources (no date filter; use text scan instead)
-                today = datetime.now().strftime('%m/%d/%Y')
+                yesterday = (datetime.now() - timedelta(days=1)).strftime('%m/%d/%Y')
                 files_url = "https://members.centralreach.com/#resources/"
                 driver.get(files_url)
 
@@ -8726,7 +8726,7 @@ class UnifiedAuditController:
                 except Exception:
                     self.log_rbt("[SCHEDULING] Resources page ag-grid did not load in time.", "warning")
 
-                res_id = self._find_scheduling_resource_id(driver, today, max_wait=90)
+                res_id = self._find_scheduling_resource_id(driver, yesterday, max_wait=90)
                 if not res_id:
                     self.log_rbt("[SCHEDULING] File not found in Resources. Export may have timed out.", "warning")
                     if attempt < 2:
@@ -8778,8 +8778,9 @@ class UnifiedAuditController:
         """
         Scans the ag-grid Resources table for the correct Scheduling export row
         by matching text content instead of relying on date filters.
-        Looks for a row where: name contains 'scheduling', name contains today's date
-        as end date (e.g. 'to MM/DD/YYYY'), and the file type icon is fa-file-excel.
+        Looks for a row where: name contains 'scheduling', name contains the export
+        end date (yesterday) as end date (e.g. 'to MM/DD/YYYY'), and the file type
+        icon is fa-file-excel.
         Returns the resource ID string if found, or None.
         """
         self.log_rbt(f"[SCHEDULING] Scanning Resources for Scheduling export ending on {today_str}...", "info")
