@@ -1,4 +1,3 @@
-
 # ==========================================
 # LIBRARIES & DEPENDENCIES
 # ==========================================
@@ -8715,7 +8714,7 @@ class UnifiedAuditController:
 
                 # Download from Files — navigate to Resources (no date filter; use text scan instead)
                 yesterday = (datetime.now() - timedelta(days=1)).strftime('%m/%d/%Y')
-                files_url = "https://members.centralreach.com/#resources/"
+                files_url = "https://members.centralreach.com/#resources/?contactId=4660584&originModule=scheduling"
                 driver.get(files_url)
 
                 # Wait for the ag-grid to load before scanning
