@@ -3518,9 +3518,10 @@ def analyze_ai_rbt(data, sig_base64=None):
        - IMPORTANT: Do NOT flag RAW SKILL DATA (the 'CAT_Skill_Data' category) for ADL or educational issues. If an ADL or educational target appears in the skill data, do NOT increase the risk based on that alone.
        - However, you MUST still flag the NOTE NARRATIVE for these issues if they are the focus of the session description.
        - ADL_Status (Narrative only):
-         * "NO" if the category is 'Imitation'.
-         * "YES" if targets involve: eating, dressing, handwashing, toileting.
-         * "QUESTIONABLE" if the category is 'Tolerance' or 'Other Behavior'.
+         * "NO" if the category is 'Imitation' and there is no ADL independence language in the narrative.
+         * "YES" if targets involve: eating, dressing, handwashing, toileting — OR if the narrative describes ADL routines (e.g., toileting, handwashing, dressing, feeding, grooming, bathing) primarily in terms of client independence or self-care competence rather than as a specific behavioral intervention target from the treatment plan. Examples of YES language: "the client utilized the toilet and completed handwashing independently", "client dressed independently", "client completed grooming routine without assistance".
+         * "QUESTIONABLE" if the category is 'Tolerance' or 'Other Behavior' — OR if the narrative mentions ADL activities in passing with some behavioral framing but the independence or self-care angle is notable. When in doubt about whether ADL language is problematic, default to QUESTIONABLE rather than NO.
+         * IMPORTANT: If ADL independence language is a significant focus of the narrative, set ADL_Status to YES and elevate Risk_Level to at least 4. If ADL independence language is present but not the dominant focus, set ADL_Status to QUESTIONABLE and elevate Risk_Level to at least 3.
        - Educational_Status (Narrative only):
          * "YES" if targets involve: math, reading, writing, handwriting, tracing, or mention 'IEP'.
          * "QUESTIONABLE" if targets involve 'tolerance', 'waiting', or if the educational nature is ambiguous.
@@ -4534,6 +4535,16 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                             res["Educational_Status"] = ai.get('Educational_Status', 'N/A')
                             res["Signature_Status"] = ai.get('Signature_Status', 'N/A')
 
+                            # ADL Risk Floor Enforcement
+                            _adl_status = str(res.get("ADL_Status", "NO")).upper().strip()
+                            _current_risk = int(res.get("Risk_Level", 1))
+                            if _adl_status == "YES" and _current_risk < 4:
+                                res["Risk_Level"] = 4
+                                res["AI_Reason"] = (str(res.get("AI_Reason", "")).strip() + " [AUTO-ESCALATED: ADL content detected in narrative.]").strip()
+                            elif _adl_status == "QUESTIONABLE" and _current_risk < 3:
+                                res["Risk_Level"] = 3
+                                res["AI_Reason"] = (str(res.get("AI_Reason", "")).strip() + " [AUTO-ESCALATED: Questionable ADL content detected in narrative.]").strip()
+
                             res["CAT_Status"] = f"RISK {res['Risk_Level']}"
 
                             sent_to_queue = False
@@ -5332,6 +5343,16 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                                         res['AI_Feedback'] = ai_res.get('feedback', '')
                                         res['ADL_Status'] = ai_res.get('ADL_Status', 'N/A')
                                         res['Educational_Status'] = ai_res.get('Educational_Status', 'N/A')
+
+                                        # ADL Risk Floor Enforcement
+                                        _adl_status = str(res.get('ADL_Status', 'NO')).upper().strip()
+                                        _current_risk = int(res.get('AI_Risk', 1))
+                                        if _adl_status == "YES" and _current_risk < 4:
+                                            res['AI_Risk'] = 4
+                                            res['AI_Reason'] = (str(res.get('AI_Reason', '')).strip() + " [AUTO-ESCALATED: ADL content detected in narrative.]").strip()
+                                        elif _adl_status == "QUESTIONABLE" and _current_risk < 3:
+                                            res['AI_Risk'] = 3
+                                            res['AI_Reason'] = (str(res.get('AI_Reason', '')).strip() + " [AUTO-ESCALATED: Questionable ADL content detected in narrative.]").strip()
 
                                         driver.back()
                                         time.sleep(1) # Stability
