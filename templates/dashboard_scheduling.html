@@ -242,7 +242,7 @@
                     <div><div style="font-size:0.7rem; color:var(--text-muted);">DATE</div><div style="font-weight:600;">${data.DateOfService}</div></div>
                     <div><div style="font-size:0.7rem; color:var(--text-muted);">START</div><div style="font-weight:600;">${data.TimeWorkedFrom}</div></div>
                     <div><div style="font-size:0.7rem; color:var(--text-muted);">END</div><div style="font-weight:600;">${data.TimeWorkedTo}</div></div>
-                    <div><div style="font-size:0.7rem; color:var(--text-muted);">LOCATION</div><div style="font-weight:600;">${data.LocationDescription || 'N/A'}</div></div>
+                    <div><div style="font-size:0.7rem; color:var(--text-muted);">LOCATION</div><div style="font-weight:600;">${(data.Ensora_Site || data.Catalyst_Site || data.LocationDescription || 'N/A')}</div></div>
                 </div>
                 <div style="font-size:0.9rem; line-height:1.6; margin-bottom:20px;">
                     <b>Audit Result:</b> <span style="color:${data.CAT_Status.includes('FOUND') ? 'var(--success)' : 'var(--danger)'}; font-weight:bold;">${data.CAT_Status}</span>

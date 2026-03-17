@@ -319,7 +319,7 @@
             const locations = new Set();
             allSessionData.forEach(group => {
                 const info = group.rbt || group.sched || group.bcba || {};
-                const loc = (info.LocationDescription || info.Location || info.Ensora_Site || '').trim();
+                const loc = (info.Ensora_Site || info.Catalyst_Site || info.Location || info.LocationDescription || '').trim();
                 if(loc && loc !== 'N/A' && loc !== 'Unknown') locations.add(loc);
                 rowData[group.id] = group;
             });
@@ -359,7 +359,7 @@
                 
                 // Location Filter
                 if(fLoc !== 'all') {
-                    const loc = (info.LocationDescription || info.Location || info.Ensora_Site || '').trim();
+                    const loc = (info.Ensora_Site || info.Catalyst_Site || info.Location || info.LocationDescription || '').trim();
                     if(loc !== fLoc) return false;
                 }
                 
@@ -539,7 +539,7 @@
                     <div><div style="font-size:0.7rem; color:var(--text-muted);">DATE</div><div style="font-weight:600;">${date}</div></div>
                     <div><div style="font-size:0.7rem; color:var(--text-muted);">TIME</div><div style="font-weight:600; font-size:0.8rem;">${time}</div></div>
                     <div><div style="font-size:0.7rem; color:var(--text-muted);">CODE</div><div style="font-weight:600;">${info.ProcedureCode || info.Service_Code || 'N/A'}</div></div>
-                    <div><div style="font-size:0.7rem; color:var(--text-muted);">LOCATION</div><div style="font-weight:600; font-size:0.8rem;">${info.LocationDescription || info.Location || info.Ensora_Site || 'N/A'}</div></div>
+                    <div><div style="font-size:0.7rem; color:var(--text-muted);">LOCATION</div><div style="font-weight:600; font-size:0.8rem;">${info.Ensora_Site || info.Catalyst_Site || info.Location || info.LocationDescription || 'N/A'}</div></div>
                 </div>
                 
                 <div style="margin-bottom:20px;">
