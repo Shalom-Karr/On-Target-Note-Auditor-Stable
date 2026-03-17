@@ -36,6 +36,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import zipfile
 import io
 import platform
+import csv
 
 # EMAIL HANDLING
 from email.mime.multipart import MIMEMultipart
@@ -1735,36 +1736,46 @@ def view_settings():
     emails = []
     if os.path.exists(PROVIDER_EMAIL_FILE):
         try:
-            with open(PROVIDER_EMAIL_FILE, 'r', encoding='utf-8') as f:
-                # Handle comma or tab separated just in case
-                emails = [re.split(r'[,\t]+', line.strip()) for line in f.readlines() if line.strip()]
-        except: pass
-
-    # Exclude the header row
-    email_data = [e for e in emails[1:] if len(e) >= 3]
-    return render_template("dashboard_settings.html", emails=email_data)
+            emails_df = pd.read_csv(PROVIDER_EMAIL_FILE)
+            emails_df['ProviderId'] = emails_df['ProviderId'].astype(str).apply(lambda x: x.split('.')[0] if '.' in x else x)
+            for _, row in emails_df.iterrows():
+                emails.append([
+                    str(row.get('ProviderId', '')),
+                    str(row.get('Email', '')),
+                    str(row.get('FirstName', '')),
+                    str(row.get('LastName', ''))
+                ])
+        except Exception as e:
+            print(f">>> Error loading provider emails for settings: {e}")
+    return render_template("dashboard_settings.html", emails=emails)
 
 @app.route('/api/add_email', methods=['POST'])
 def api_add_email():
-    data = request.json
+    global PROVIDER_EMAILS
     try:
+        data = request.json
         cr_id = str(data.get('cr_id', '')).strip()
         email = str(data.get('email', '')).strip()
-        first = str(data.get('first_name', '')).strip()
-        last = str(data.get('last_name', '')).strip()
-        
-        if not all([cr_id, email, first, last]):
-            return jsonify({"error": "All fields are required"}), 400
-            
-        with open(PROVIDER_EMAIL_FILE, 'a', encoding='utf-8') as f:
-            f.write(f"\n{cr_id},{email},{first},{last}")
-            
-        # Update in-memory dict instantly
+        first_name = str(data.get('first_name', '')).strip()
+        last_name = str(data.get('last_name', '')).strip()
+
+        if not all([cr_id, email, first_name]):
+            return jsonify({"status": "error", "error": "Missing required fields"}), 400
+
+        # Append to CSV file, creating headers if the file doesn't exist yet
+        file_exists = os.path.exists(PROVIDER_EMAIL_FILE)
+        with open(PROVIDER_EMAIL_FILE, 'a', newline='', encoding='utf-8') as f:
+            writer = csv.writer(f)
+            if not file_exists:
+                writer.writerow(['ProviderId', 'Email', 'FirstName', 'LastName'])
+            writer.writerow([cr_id, email, first_name, last_name])
+
+        # Update the in-memory dictionary so emails work immediately without restart
         PROVIDER_EMAILS[cr_id] = email
-            
+
         return jsonify({"status": "success"})
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"status": "error", "error": str(e)}), 500
 
 @app.route('/api/add_skips', methods=['POST'])
 def api_add_skips():
