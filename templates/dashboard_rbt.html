@@ -194,9 +194,57 @@
 
         .drop-zone { border: 2px dashed var(--border); border-radius: 8px; padding: 20px 10px; text-align: center; cursor: pointer; transition: all 0.2s; background: rgba(255, 255, 255, 0.02); }
         .drop-zone:hover { border-color: var(--primary); background: rgba(59, 130, 246, 0.05); }
+
+        /* LOADING OVERLAY */
+        .loading-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(11, 15, 26, 0.95);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 10000;
+            transition: opacity 0.4s ease;
+        }
+        .loading-overlay.fade-out {
+            opacity: 0;
+            pointer-events: none;
+        }
+        .loading-spinner {
+            width: 48px;
+            height: 48px;
+            border: 4px solid rgba(59, 130, 246, 0.2);
+            border-top-color: var(--primary);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .loading-text {
+            margin-top: 18px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            letter-spacing: 0.05em;
+        }
+        .loading-subtext {
+            margin-top: 8px;
+            font-size: 0.7rem;
+            color: rgba(148, 163, 184, 0.5);
+        }
     </style>
 </head>
 <body>
+    <!-- LOADING OVERLAY -->
+    <div id="loadingOverlay" class="loading-overlay" role="status" aria-live="polite">
+        <div class="loading-spinner"></div>
+        <div class="loading-text">Loading Session Data...</div>
+        <div class="loading-subtext" id="loadingSubtext">Connecting to server</div>
+    </div>
+
     <!-- TOP RESOURCE BAR -->
     <div class="resource-bar">
         <div class="res-item">VPS STATUS: <span id="vps-status" class="res-val">ONLINE</span></div>
@@ -430,6 +478,8 @@
         let pendingRows = [], batchTimer = null;
         let sessionIndex = 0; // history index used to connect SSE without duplicates
         let _rowCounter = 0; // monotonically increasing row ID counter (avoids Date.now collisions)
+        let _activeSSE = null; // module-level reference so the SSE connection can be managed
+        const LOADER_FADE_MS = 400; // must match .loading-overlay transition duration in CSS
 
         function toggleSchedule() {
             const btn = document.getElementById('btnSchedule');
@@ -719,12 +769,60 @@
             filterTable();
         }
 
+        function hideLoader() {
+            const overlay = document.getElementById('loadingOverlay');
+            if (overlay) {
+                overlay.classList.add('fade-out');
+                setTimeout(() => overlay.remove(), LOADER_FADE_MS);
+            }
+        }
+
+        function addTerminalMessage(msg) {
+            const div = document.createElement('div');
+            div.innerHTML = `<span style="color:#64748b">[${new Date().toLocaleTimeString()}]</span> ${msg}`;
+            terminal.appendChild(div);
+        }
+
+        function handleSSEMessage(e) {
+            if (!e.data || e.data.trim() === ": keep-alive") return;
+            processDataItem(JSON.parse(e.data));
+            // Do NOT call filterTable() here — flushRows handles it
+        }
+
+        function connectSSE() {
+            if (_activeSSE) { _activeSSE.close(); }
+            _activeSSE = new EventSource('/stream/rbt?from=' + sessionIndex);
+            let hasFallback = false;
+
+            _activeSSE.onerror = function() {
+                if (!hasFallback) {
+                    hasFallback = true;
+                    _activeSSE.close();
+                    console.log('[SSE] /stream/rbt failed, falling back to /stream');
+                    _activeSSE = new EventSource('/stream');
+                    _activeSSE.onmessage = handleSSEMessage;
+                    _activeSSE.onerror = function() { console.log('[SSE] /stream connection error, will retry.'); };
+                }
+            };
+
+            _activeSSE.onmessage = handleSSEMessage;
+        }
+
         // AJAX session replay: load all previously processed items from the server,
         // bulk-insert them in one shot, then connect SSE from the current history index
         // so live events arrive without duplicating already-loaded rows.
         async function loadSessionData() {
+            const loadingSubtext = document.getElementById('loadingSubtext');
             try {
+                if (loadingSubtext) loadingSubtext.innerText = 'Fetching session data...';
                 const res = await fetch('/api/get_session_data');
+                if (!res.ok) {
+                    console.log('[Session] /api/get_session_data returned ' + res.status + ', skipping replay.');
+                    addTerminalMessage('No previous session data available.');
+                    hideLoader();
+                    connectSSE();
+                    return;
+                }
                 const session = await res.json();
                 sessionIndex = session.session_index || 0;
                 if (session.total_rows) {
@@ -732,6 +830,7 @@
                     updateHeaderMeta();
                 }
                 if (session.items && session.items.length > 0) {
+                    if (loadingSubtext) loadingSubtext.innerText = 'Restoring ' + session.items.length + ' rows...';
                     const rowHtmlParts = [];
                     session.items.forEach(item => {
                         const data = item;
@@ -785,15 +884,12 @@
                     }
                 }
             } catch(err) {
-                console.log("Session replay error:", err);
+                console.log('[Session] Replay error:', err);
+                addTerminalMessage('No previous session data available.');
             }
+            hideLoader();
             // Connect SSE from current history index to avoid replaying loaded rows
-            const evtSource = new EventSource('/stream/rbt?from=' + sessionIndex);
-            evtSource.onmessage = function(e) {
-                if (!e.data || e.data.trim() === ": keep-alive") return;
-                processDataItem(JSON.parse(e.data));
-            };
-            evtSource.onerror = function() { console.log("SSE connection error, will retry."); };
+            connectSSE();
         }
         loadSessionData();
         
