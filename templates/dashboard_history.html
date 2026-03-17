@@ -409,31 +409,30 @@
             renderTable(filteredSessionData);
         }
 
+        function formatBadge(risk, status) {
+            if(!status) return '<span style="color:gray;">--</span>';
+            let b = 'risk-1';
+            if (risk >= 4) b = 'risk-4';
+            else if (risk == 3) b = 'risk-3';
+            else if (risk == 2) b = 'risk-2';
+            return `<span class="badge ${b}" style="display:block; text-align:center; margin-bottom:2px;">R ${risk}</span><div style="font-size:0.6rem; text-align:center;">${status}</div>`;
+        }
+
         function renderTable(dataArray) {
             const tbody = document.getElementById('tableBody');
-            tbody.innerHTML = "";
-            document.getElementById('currentMeta').innerText = `${dataArray.length} Unique Sessions Displayed`;
+            const meta = document.getElementById('currentMeta');
 
-            let count = 0;
+            meta.innerText = `Rendering ${dataArray.length} rows...`;
+
+            const rowHtmlParts = [];
             dataArray.forEach(group => {
-                const tr = document.createElement('tr');
-                
                 // Get general info from whichever audit found it
                 const info = group.rbt || group.sched || group.bcba || {};
-                
+
                 const c_name = `${info.ClientFirstName || info.Client_Name || ''} ${info.ClientLastName || ''}`.trim() || 'Unknown';
                 const p_name = `${info.ProviderFirstName || info.Provider_Name || ''} ${info.ProviderLastName || ''}`.trim() || 'Unknown';
                 const date = info.DateOfService || info.Date || info.Timesheet_Date || 'N/A';
                 const time = info.TimeWorkedFrom ? `${info.TimeWorkedFrom} - ${info.TimeWorkedTo}` : (info.Time_Range || 'N/A');
-                
-                function formatBadge(risk, status) {
-                    if(!status) return '<span style="color:gray;">--</span>';
-                    let b = 'risk-1';
-                    if (risk >= 4) b = 'risk-4';
-                    else if (risk == 3) b = 'risk-3';
-                    else if (risk == 2) b = 'risk-2';
-                    return `<span class="badge ${b}" style="display:block; text-align:center; margin-bottom:2px;">R ${risk}</span><div style="font-size:0.6rem; text-align:center;">${status}</div>`;
-                }
 
                 // RBT
                 const r_risk = group.rbt ? parseInt(group.rbt.Risk_Level || 0) : 0;
@@ -445,7 +444,7 @@
                 const b_risk = group.bcba ? parseInt(group.bcba.Risk_Score || 0) : 0;
                 const b_stat = group.bcba ? group.bcba.CAT_Status : null;
 
-                tr.innerHTML = `
+                rowHtmlParts.push(`<tr>
                     <td style="font-family:monospace;">${date}</td>
                     <td style="font-family:monospace; color:var(--text-muted); font-size:0.7rem;">${time}</td>
                     <td style="font-family:monospace; font-weight:bold;">${group.id}</td>
@@ -457,13 +456,15 @@
                     <td>
                         <button class="btn" style="padding:4px 8px; font-size:0.7rem; border-color:var(--primary); color:var(--primary); background:transparent;" onclick="showDetails('${group.id}')">View Details</button>
                     </td>
-                `;
-                tbody.appendChild(tr);
-                count++;
+                </tr>`);
             });
 
-            if (count === 0) {
+            if (rowHtmlParts.length === 0) {
                 tbody.innerHTML = "<tr><td colspan='9' style='text-align:center; padding:40px; color:gray;'>No data records match the current filters.</td></tr>";
+                meta.innerText = `0 Unique Sessions Displayed`;
+            } else {
+                tbody.innerHTML = rowHtmlParts.join('');
+                meta.innerText = `${rowHtmlParts.length} Unique Sessions Displayed`;
             }
         }
 
