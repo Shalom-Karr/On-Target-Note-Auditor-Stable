@@ -1827,6 +1827,7 @@ def _stream_start_index(history, from_param):
 
 @app.route('/stream/scheduling')
 def stream_scheduling():
+    from_param = request.args.get('from')  # Capture before entering generator (request context is torn down after)
     def events():
         if controller:
             def safe_dump(obj):
@@ -1834,7 +1835,7 @@ def stream_scheduling():
 
             hist_snapshot = controller.scheduling_history
             # Only replay history items not already loaded via AJAX
-            start = _stream_start_index(hist_snapshot, request.args.get('from'))
+            start = _stream_start_index(hist_snapshot, from_param)
             for h in hist_snapshot[start:]: yield f"data: {safe_dump(h)}\n\n"
             current_idx = len(controller.scheduling_history)
             while True:
@@ -2310,6 +2311,7 @@ def stream_bcba():
 
 @app.route('/stream/rbt')
 def stream_rbt():
+    from_param = request.args.get('from')  # Capture before entering generator (request context is torn down after)
     def events():
         if controller:
             def safe_dump(obj):
@@ -2317,7 +2319,7 @@ def stream_rbt():
 
             hist_snapshot = controller.rbt_history
             # Only replay history items not already loaded via AJAX
-            start = _stream_start_index(hist_snapshot, request.args.get('from'))
+            start = _stream_start_index(hist_snapshot, from_param)
             for h in hist_snapshot[start:]: yield f"data: {safe_dump(h)}\n\n"
             current_idx = len(controller.rbt_history)
             while True:
@@ -4330,6 +4332,14 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
 
                     time.sleep(1.5)
 
+                    # Wait for the Catalyst ajax-loader spinner to disappear before reading note content
+                    try:
+                        WebDriverWait(driver, 15).until(
+                            EC.invisibility_of_element_located((By.CSS_SELECTOR, '#contentArea img[src*="ajax-loader"]'))
+                        )
+                    except TimeoutException:
+                        pass  # Proceed anyway after timeout
+
                     try:
                         # Wait for grid
                         wait.until(EC.presence_of_element_located((By.CLASS_NAME, "soapNoteResponseData")))
@@ -4416,6 +4426,13 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                                 driver.set_window_size(1920, 1920)
                                 driver.refresh()
                                 time.sleep(3) # Let CSS and fonts load completely
+                                # Wait for the Catalyst ajax-loader spinner to disappear before re-checking
+                                try:
+                                    WebDriverWait(driver, 15).until(
+                                        EC.invisibility_of_element_located((By.CSS_SELECTOR, '#contentArea img[src*="ajax-loader"]'))
+                                    )
+                                except TimeoutException:
+                                    pass  # Proceed anyway after timeout
                                 wait.until(EC.presence_of_element_located((By.CLASS_NAME, "soapNoteResponseData")))
                                 time.sleep(2)
                                 
@@ -5220,6 +5237,14 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                 try: wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, "a[data-tab='SOAPNotes']"))).click()
                 except: pass
 
+                # Wait for the Catalyst ajax-loader spinner to disappear before reading note content
+                try:
+                    WebDriverWait(driver, 15).until(
+                        EC.invisibility_of_element_located((By.CSS_SELECTOR, '#contentArea img[src*="ajax-loader"]'))
+                    )
+                except TimeoutException:
+                    pass  # Proceed anyway after timeout
+
                 wait.until(EC.presence_of_element_located((By.CLASS_NAME, "soapNoteResponseData")))
 
                 # Search Logic
@@ -5324,6 +5349,13 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                         driver.set_window_size(1920, 1920)
                         driver.refresh()
                         time.sleep(3)
+                        # Wait for the Catalyst ajax-loader spinner to disappear before re-checking
+                        try:
+                            WebDriverWait(driver, 15).until(
+                                EC.invisibility_of_element_located((By.CSS_SELECTOR, '#contentArea img[src*="ajax-loader"]'))
+                            )
+                        except TimeoutException:
+                            pass  # Proceed anyway after timeout
                         wait.until(EC.presence_of_element_located((By.CLASS_NAME, "soapNoteResponseData")))
                         time.sleep(2)
                         
@@ -8660,15 +8692,21 @@ class UnifiedAuditController:
                 # previous 15s, which was causing the export to not appear in Resources on slower runs)
                 time.sleep(25)
 
-                # Download from Files
+                # Download from Files — navigate to Resources (no date filter; use text scan instead)
                 today = datetime.now().strftime('%m/%d/%Y')
-                files_url = f"https://members.centralreach.com/#resources/?creationDate=bt%7C{urllib.parse.quote(today)}%7C{urllib.parse.quote(today)}&originModule=scheduling"
+                files_url = "https://members.centralreach.com/#resources/"
                 driver.get(files_url)
 
+                # Wait for the ag-grid to load before scanning
                 try:
-                    id_cell = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "div[col-id='id']")))
-                    res_id = id_cell.text.strip()
+                    WebDriverWait(driver, 20).until(
+                        EC.presence_of_element_located((By.CSS_SELECTOR, 'div.ag-row[role="row"]'))
+                    )
                 except Exception:
+                    self.log_rbt("[SCHEDULING] Resources page ag-grid did not load in time.", "warning")
+
+                res_id = self._find_scheduling_resource_id(driver, today, max_wait=90)
+                if not res_id:
                     self.log_rbt("[SCHEDULING] File not found in Resources. Export may have timed out.", "warning")
                     if attempt < 2:
                         time.sleep(ROW_RETRY_DELAY)
@@ -8713,6 +8751,58 @@ class UnifiedAuditController:
                     time.sleep(ROW_RETRY_DELAY)
 
         self.log_rbt("[SCHEDULING] Export Failed. Skipping Scheduling Audit.", "error")
+        return None
+
+    def _find_scheduling_resource_id(self, driver, today_str, max_wait=90):
+        """
+        Scans the ag-grid Resources table for the correct Scheduling export row
+        by matching text content instead of relying on date filters.
+        Looks for a row where: name contains 'scheduling', name contains today's date
+        as end date (e.g. 'to MM/DD/YYYY'), and the file type icon is fa-file-excel.
+        Returns the resource ID string if found, or None.
+        """
+        self.log_rbt(f"[SCHEDULING] Scanning Resources for Scheduling export ending on {today_str}...", "info")
+        start = time.time()
+        while time.time() - start < max_wait:
+            try:
+                rows = driver.find_elements(By.CSS_SELECTOR, 'div.ag-row[role="row"]')
+                for row in rows:
+                    try:
+                        name_cell = row.find_element(By.CSS_SELECTOR, 'div[col-id="name"]')
+                        name_text = name_cell.text.strip().lower()
+
+                        if 'scheduling' not in name_text:
+                            continue
+                        if f"to {today_str.lower()}" not in name_text:
+                            continue
+
+                        # Verify it's an Excel file (not a PDF)
+                        type_cell = row.find_element(By.CSS_SELECTOR, 'div[col-id="type"]')
+                        if 'fa-file-excel' not in type_cell.get_attribute('innerHTML'):
+                            continue
+
+                        id_cell = row.find_element(By.CSS_SELECTOR, 'div[col-id="id"]')
+                        resource_id = id_cell.text.strip()
+                        if resource_id:
+                            self.log_rbt(f"[SCHEDULING] ✅ Found export: ID={resource_id}, Name='{name_cell.text.strip()}'", "success")
+                            return resource_id
+                    except Exception:
+                        continue
+            except Exception as e:
+                self.log_rbt(f"[SCHEDULING] Row scan error: {e}", "warning")
+
+            time.sleep(5)
+
+            # Refresh to pick up newly generated files
+            try:
+                driver.refresh()
+                WebDriverWait(driver, 10).until(
+                    EC.presence_of_element_located((By.CSS_SELECTOR, 'div.ag-row[role="row"]'))
+                )
+            except Exception:
+                pass
+
+        self.log_rbt("[SCHEDULING] ❌ Export not found within timeout.", "warning")
         return None
 
     def process_scheduling_file(self, csv_path, target_locations=None):
