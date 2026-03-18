@@ -7,6 +7,9 @@ import shutil
 import sqlite3
 from datetime import datetime, timedelta
 import urllib3
+import pytz
+
+EST = pytz.timezone("America/New_York")
 
 # Silence SSL Warnings
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -29,7 +32,7 @@ def log(msg, color="white", level="INFO"):
         "white": "\033[0m"
     }
     c = colors.get(color, colors["white"])
-    timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    timestamp = datetime.now(EST).strftime('%Y-%m-%d %H:%M:%S')
     print(f"{c}[{timestamp}] [{level:<5}] {msg}\033[0m")
 
 def check_and_install_dependencies():
@@ -50,7 +53,8 @@ def check_and_install_dependencies():
         ("google_auth_httplib2", "google-auth-httplib2"),
         ("webdriver_manager", "webdriver-manager"),
         ("psutil", "psutil"),
-        ("dotenv", "python-dotenv")
+        ("dotenv", "python-dotenv"),
+        ("pytz", "pytz")
     ]
     
     log("Running dependency check...", "cyan")
@@ -83,7 +87,7 @@ def backup_database():
     if not os.path.exists(BACKUP_DIR): 
         os.makedirs(BACKUP_DIR)
 
-    timestamp = datetime.now().strftime("%Y-%m-%d")
+    timestamp = datetime.now(EST).strftime("%Y-%m-%d")
     backup_path = os.path.join(BACKUP_DIR, f"audit_history_{timestamp}.db")
     
     if not os.path.exists(backup_path):
@@ -106,7 +110,7 @@ def get_bot_status():
 def get_logical_date():
     """Returns today's date if past 10:30 PM, otherwise yesterday's.
     This determines which 'audit night' we're in."""
-    now = datetime.now()
+    now = datetime.now(EST)
     current_m = now.hour * 60 + now.minute
     if current_m >= TARGET_TIME_MINUTES:
         return now.strftime("%Y-%m-%d")
@@ -115,7 +119,7 @@ def get_logical_date():
 
 def get_time_until_target():
     """Returns a human-readable string of time remaining until 10:30 PM tonight."""
-    now = datetime.now()
+    now = datetime.now(EST)
     target = now.replace(hour=22, minute=30, second=0, microsecond=0)
     if target < now:
         target += timedelta(days=1)
@@ -176,6 +180,7 @@ def run_scheduler():
     WINDOW_TITLE_PREFIX = "Audit Bot Server"
     
     log(f"WATCHDOG STARTED. Monitoring Target: {PUBLIC_URL}", "green")
+    log(f"Timezone: America/New_York (EST/EDT)", "cyan")
     log(f"Main Script={MAIN_SCRIPT}", "cyan")
 
     # Initial boot of the main bot
@@ -249,7 +254,7 @@ def run_scheduler():
         # --- PHASE 4: SCHEDULED AUTO-RUN ---
         if is_alive and not is_bot_busy:
             logical_date = get_logical_date()
-            now_dt = datetime.now()
+            now_dt = datetime.now(EST)
             current_m = now_dt.hour * 60 + now_dt.minute
 
             if current_m >= TARGET_TIME_MINUTES:

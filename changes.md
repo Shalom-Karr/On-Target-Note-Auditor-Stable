@@ -1,5 +1,9 @@
 # Changelog
 
+## [2026-03-18]
+### Fixed
+- Fixed `audit_watchdog.py` to use Eastern Time (`America/New_York`) for all time-sensitive operations. Added `import pytz` and module-level `EST = pytz.timezone("America/New_York")` constant. Replaced every `datetime.now()` call with `datetime.now(EST)` in `log()`, `backup_database()`, `get_logical_date()`, `get_time_until_target()`, and the Phase 4 scheduler block in `run_scheduler()`. Added `("pytz", "pytz")` to `check_and_install_dependencies()` so the package is auto-installed on first run. Added startup log line `[INFO] Timezone: America/New_York (EST/EDT)` so the active timezone is always visible in the console. This ensures scheduler triggers, log timestamps, and backup filenames are always correct regardless of the server's OS timezone.
+
 ## [2026-03-17]
 ### Fixed
 - Fixed `_find_scheduling_resource_id()` passing today's date to the ag-grid row scan — CentralReach scheduling exports cover sessions that have already occurred, so the export end date is **yesterday**, not today. Changed `run_scheduling_export()` to compute `yesterday = (datetime.now() - timedelta(days=1)).strftime('%m/%d/%Y')` and pass it to `_find_scheduling_resource_id()` instead of `today`. Updated the helper's docstring to reflect that it matches the export end date (yesterday). Without this fix the scan always timed out and returned `None`, causing every scheduling audit to fail.
