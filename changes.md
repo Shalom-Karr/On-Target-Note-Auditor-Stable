@@ -2,6 +2,7 @@
 
 ## [2026-03-18]
 ### Fixed
+- Fixed false-positive sleep flagging for CPT 97153 in `audit_all_cpt_codes.py` and `linux_auditor.py`. The AI compliance rule for sleep/napping/resting now includes an explicit exception: if the note documents that the client fell asleep and the session was **ended/terminated/concluded** as a result (e.g., "session ended because client fell asleep"), the note is NOT flagged as a violation. Only notes where therapy continued or was billed WHILE the client was sleeping are flagged at Risk Level 5. This prevents legitimate session-closure documentation from being treated as a billing compliance issue.
 - Fixed `audit_watchdog.py` to use Eastern Time (`America/New_York`) for all time-sensitive operations. Added `import pytz` and module-level `EST = pytz.timezone("America/New_York")` constant. Replaced every `datetime.now()` call with `datetime.now(EST)` in `log()`, `backup_database()`, `get_logical_date()`, `get_time_until_target()`, and the Phase 4 scheduler block in `run_scheduler()`. Added `("pytz", "pytz")` to `check_and_install_dependencies()` so the package is auto-installed on first run. Added startup log line `[INFO] Timezone: America/New_York (EST/EDT)` so the active timezone is always visible in the console. This ensures scheduler triggers, log timestamps, and backup filenames are always correct regardless of the server's OS timezone.
 
 ## [2026-03-17]
