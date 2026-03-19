@@ -4551,7 +4551,9 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                                 res["AI_Reason"] = (str(res.get("AI_Reason", "")).strip() + " [AUTO-ESCALATED: ADL content detected in narrative.]").strip()
                             elif _adl_status == "QUESTIONABLE" and _current_risk < 3:
                                 res["Risk_Level"] = 3
-                                res["AI_Reason"] = (str(res.get("AI_Reason", "")).strip() + " [AUTO-ESCALATED: Questionable ADL content detected in narrative.]").strip()
+                                _existing_reason = str(res.get("AI_Reason", "")).strip()
+                                _adl_note = "ADL status was flagged as QUESTIONABLE — risk level has been elevated to Level 3."
+                                res["AI_Reason"] = (_existing_reason + " | " + _adl_note) if _existing_reason else _adl_note
 
                             res["CAT_Status"] = f"RISK {res['Risk_Level']}"
 
@@ -5421,7 +5423,9 @@ def scheduling_worker_task(worker_id, df_chunk, mapping, provider_emails, site_m
                                             res['AI_Reason'] = (str(res.get('AI_Reason', '')).strip() + " [AUTO-ESCALATED: ADL content detected in narrative.]").strip()
                                         elif _adl_status == "QUESTIONABLE" and _current_risk < 3:
                                             res['AI_Risk'] = 3
-                                            res['AI_Reason'] = (str(res.get('AI_Reason', '')).strip() + " [AUTO-ESCALATED: Questionable ADL content detected in narrative.]").strip()
+                                            _existing_reason = str(res.get('AI_Reason', '')).strip()
+                                            _adl_note = "ADL status was flagged as QUESTIONABLE — risk level has been elevated to Level 3."
+                                            res['AI_Reason'] = (_existing_reason + " | " + _adl_note) if _existing_reason else _adl_note
 
                                         driver.back()
                                         time.sleep(1) # Stability
