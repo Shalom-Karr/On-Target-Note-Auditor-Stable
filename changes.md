@@ -1,5 +1,9 @@
 # Changelog
 
+## [2026-03-19]
+### Changed
+- Updated ADL QUESTIONABLE risk-escalation reason text in `audit_all_cpt_codes.py` and `linux_auditor.py`. When `ADL_Status` is `QUESTIONABLE` and the risk level is bumped to 3, the `AI_Reason` field now appends `"ADL status was flagged as QUESTIONABLE — risk level has been elevated to Level 3."` using a ` | ` separator (or sets it as the sole reason if no prior reason exists). This replaces the previous generic `[AUTO-ESCALATED: Questionable ADL content detected in narrative.]` text and gives reviewers clear context about why the risk level was elevated. All four ADL floor-enforcement blocks across both files were updated consistently.
+
 ## [2026-03-18]
 ### Fixed
 - Fixed false-positive sleep flagging for CPT 97153 in `audit_all_cpt_codes.py` and `linux_auditor.py`. The AI compliance rule for sleep/napping/resting now includes an explicit exception: if the note documents that the client fell asleep and the session was **ended/terminated/concluded** as a result (e.g., "session ended because client fell asleep"), the note is NOT flagged as a violation. Only notes where therapy continued or was billed WHILE the client was sleeping are flagged at Risk Level 5. This prevents legitimate session-closure documentation from being treated as a billing compliance issue.
