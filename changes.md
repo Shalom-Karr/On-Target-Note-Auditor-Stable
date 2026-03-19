@@ -1,8 +1,12 @@
 # Changelog
 
 ## [2026-03-19]
-### Changed
-- Updated ADL QUESTIONABLE risk-escalation reason text in `audit_all_cpt_codes.py` and `linux_auditor.py`. When `ADL_Status` is `QUESTIONABLE` and the risk level is bumped to 3, the `AI_Reason` field now appends `"ADL status was flagged as QUESTIONABLE — risk level has been elevated to Level 3."` using a ` | ` separator (or sets it as the sole reason if no prior reason exists). This replaces the previous generic `[AUTO-ESCALATED: Questionable ADL content detected in narrative.]` text and gives reviewers clear context about why the risk level was elevated. All four ADL floor-enforcement blocks across both files were updated consistently.
+### Fixed
+- **Win2 Retry Storm → Temp Window 0 Escalation** (`audit_all_cpt_codes.py`): When the same client row fails 3 consecutive times on the main Ensora browser window, the worker no longer keeps retrying on the same broken window state. Instead it now escalates to a fresh temporary browser tab ("Window 0") for up to 3 isolated retry attempts.
+  - **Escalation flow:** After Win2 exhausts 3 retries, a new tab is opened via `window.open`, navigated to `https://secure.datafinch.com`, and the client context switch is forced fresh (`current_active_client_id = None`). The existing retry loop then runs on the temp tab with a reset `retry_count`.
+  - **Per-attempt cleanup:** Each temp-window attempt that also fails closes its tab and opens a fresh one — every retry starts from a clean browser state. All escalation steps are logged with `[Win 0]` prefix visible in the UI terminal.
+  - **Final failure:** If all 3 temp-window attempts are exhausted, the row is written to the report as a Row Error, the main window handle is restored, and processing continues normally with the next row.
+  - **New variables:** `MAX_TEMP_WIN_RETRIES`, `_in_temp_phase`, `_temp_phase_count`, `_temp_handle`, `win_main_handle`, `_last_exc`.
 
 ## [2026-03-18]
 ### Fixed
