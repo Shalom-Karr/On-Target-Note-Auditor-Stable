@@ -1,5 +1,13 @@
 # Changelog
 
+## [2026-03-19]
+### Fixed
+- **Win2 Retry Storm → Temp Window 0 Escalation** (`audit_all_cpt_codes.py`): When the same client row fails 3 consecutive times on the main Ensora browser window, the worker no longer keeps retrying on the same broken window state. Instead it now escalates to a fresh temporary browser tab ("Window 0") for up to 3 isolated retry attempts.
+  - **Escalation flow:** After Win2 exhausts 3 retries, a new tab is opened via `window.open`, navigated to `https://secure.datafinch.com`, and the client context switch is forced fresh (`current_active_client_id = None`). The existing retry loop then runs on the temp tab with a reset `retry_count`.
+  - **Per-attempt cleanup:** Each temp-window attempt that also fails closes its tab and opens a fresh one — every retry starts from a clean browser state. All escalation steps are logged with `[Win 0]` prefix visible in the UI terminal.
+  - **Final failure:** If all 3 temp-window attempts are exhausted, the row is written to the report as a Row Error, the main window handle is restored, and processing continues normally with the next row.
+  - **New variables:** `MAX_TEMP_WIN_RETRIES`, `_in_temp_phase`, `_temp_phase_count`, `_temp_handle`, `win_main_handle`, `_last_exc`.
+
 ## [2026-03-18]
 ### Fixed
 - Fixed false-positive sleep flagging for CPT 97153 in `audit_all_cpt_codes.py` and `linux_auditor.py`. The AI compliance rule for sleep/napping/resting now includes an explicit exception: if the note documents that the client fell asleep and the session was **ended/terminated/concluded** as a result (e.g., "session ended because client fell asleep"), the note is NOT flagged as a violation. Only notes where therapy continued or was billed WHILE the client was sleeping are flagged at Risk Level 5. This prevents legitimate session-closure documentation from being treated as a billing compliance issue.

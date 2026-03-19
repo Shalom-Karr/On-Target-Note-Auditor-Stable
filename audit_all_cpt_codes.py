@@ -4160,9 +4160,18 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                 initialize_driver_and_login()
                 current_active_client_id = None
 
+            MAX_TEMP_WIN_RETRIES = 3
             retry_count = 0
             max_retries = 3
             row_success = False
+            _last_exc = None
+            _in_temp_phase = False
+            _temp_phase_count = 0
+            _temp_handle = None
+            try:
+                win_main_handle = driver.window_handles[-1]
+            except:
+                win_main_handle = None
 
             while retry_count < max_retries:
                 try:
@@ -4767,7 +4776,8 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                     retry_count += 1
 
                     if retry_count < max_retries:
-                         w_log(f"Retry {retry_count}/{max_retries} for {name} due to: {e}", "warning")
+                         _phase_tag = "Win 0" if _in_temp_phase else f"Win {worker_id}"
+                         w_log(f"[{_phase_tag}] Retry {retry_count}/{max_retries} for {name} due to: {e}", "warning")
 
                          # V1 Feature: Specific Crash Recovery "Reset Navigation"
                          try:
@@ -4795,35 +4805,95 @@ def worker_task(worker_id, df_chunk, mapping, provider_emails, site_managers, qu
                     else:
                          cpu = psutil.cpu_percent()
                          ram = psutil.virtual_memory().percent
-                         w_log(f"Row Error {name}: {e} | CPU: {cpu}% | RAM: {ram}%", "error")
+                         _last_exc = e
 
-                         # DIAGNOSTIC SCREENSHOT (V1 Feature)
-                         try:
-                            diag_fname = f"DIAGNOSTIC_WIN{worker_id}_{int(time.time())}.png"
-                            diag_path = os.path.join(SCREENSHOT_DIR, diag_fname)
-                            driver.save_screenshot(diag_path)
-                            w_log(f"Diagnostic screenshot saved: {diag_fname}", "info")
-                         except: pass
+                         if not _in_temp_phase:
+                             # Win2 retries exhausted — escalate to temp Window 0
+                             w_log(f"[Win {worker_id}] {max_retries} consecutive Win2 failures for {name}: {e} | CPU: {cpu}% | RAM: {ram}%. Escalating to temp Window 0...", "warning")
 
-                         # Reset to clean state for next row
-                         try: driver.get("https://secure.datafinch.com")
-                         except: pass
+                             # DIAGNOSTIC SCREENSHOT (V1 Feature)
+                             try:
+                                diag_fname = f"DIAGNOSTIC_WIN{worker_id}_{int(time.time())}.png"
+                                diag_path = os.path.join(SCREENSHOT_DIR, diag_fname)
+                                driver.save_screenshot(diag_path)
+                                w_log(f"Diagnostic screenshot saved: {diag_fname}", "info")
+                             except: pass
 
-                         if "CONTEXT SWITCH FAILED" in str(e):
-                             failed_clients.add(client_id)
+                         if _temp_phase_count < MAX_TEMP_WIN_RETRIES:
+                             # Close existing temp window before opening a new one
+                             if _in_temp_phase and _temp_handle:
+                                 try:
+                                     if _temp_handle in driver.window_handles:
+                                         driver.switch_to.window(_temp_handle)
+                                         driver.close()
+                                 except: pass
+                                 try:
+                                     if win_main_handle and win_main_handle in driver.window_handles:
+                                         driver.switch_to.window(win_main_handle)
+                                     elif driver.window_handles:
+                                         driver.switch_to.window(driver.window_handles[-1])
+                                 except: pass
+                                 _temp_handle = None
 
-                         # Ensure error is logged to report
-                         res = row.to_dict()
-                         res["CAT_Status"] = f"WORKER ERROR: {str(e)[:30]}"
-                         res["Risk_Level"] = 5
-                         res["Ensora_Site"] = map_data.get('site', 'N/A') if map_data else 'N/A'
-                         queue_data.put({'extracted': res})
+                             # Open a fresh temp Window 0 for isolated retry
+                             try:
+                                 driver.execute_script("window.open('about:blank', '_blank');")
+                                 _temp_handle = driver.window_handles[-1]
+                                 driver.switch_to.window(_temp_handle)
+                                 driver.get("https://secure.datafinch.com")
+                                 current_active_client_id = None
+                                 _in_temp_phase = True
+                                 _temp_phase_count += 1
+                                 retry_count = 0  # Reset retries for temp window
+                                 w_log(f"[Win 0] Temp window opened for {name} (attempt {_temp_phase_count}/{MAX_TEMP_WIN_RETRIES}). Retrying...", "warning")
+                             except Exception as _te:
+                                 w_log(f"[Win 0] Failed to open temp window: {_te}. Marking as Row Error.", "error")
+                                 if _last_exc and "CONTEXT SWITCH FAILED" in str(_last_exc):
+                                     failed_clients.add(client_id)
+                                 res = row.to_dict()
+                                 res["CAT_Status"] = f"WORKER ERROR: {str(_last_exc)[:30]}" if _last_exc else "WORKER ERROR"
+                                 res["Risk_Level"] = 5
+                                 res["Ensora_Site"] = map_data.get('site', 'N/A') if map_data else 'N/A'
+                                 queue_data.put({'extracted': res})
+                                 row_success = True
+                                 break
+                         else:
+                             # All Win2 + temp window retries exhausted — final failure
+                             w_log(f"[Win 0] All temp retries exhausted for {name}: {e} | CPU: {cpu}% | RAM: {ram}%. Marking as Row Error.", "error")
 
-                         # IMPORTANT FIX: Set row_success to True so we SKIP this poison row on the next retry.
-                         # Previously, setting this to False caused an infinite loop where the worker would
-                         # constantly try to re-audit the same failing row, crashing forever.
-                         row_success = True
-                         break
+                             # Reset to clean state for next row
+                             try: driver.get("https://secure.datafinch.com")
+                             except: pass
+
+                             if _last_exc and "CONTEXT SWITCH FAILED" in str(_last_exc):
+                                 failed_clients.add(client_id)
+
+                             # Ensure error is logged to report
+                             res = row.to_dict()
+                             res["CAT_Status"] = f"WORKER ERROR: {str(_last_exc)[:30]}" if _last_exc else "WORKER ERROR"
+                             res["Risk_Level"] = 5
+                             res["Ensora_Site"] = map_data.get('site', 'N/A') if map_data else 'N/A'
+                             queue_data.put({'extracted': res})
+
+                             # Set row_success to True to prevent infinite loop on poison rows
+                             row_success = True
+                             break
+
+            # Temp window cleanup — close if still open after the retry loop
+            if _temp_handle:
+                try:
+                    if _temp_handle in driver.window_handles:
+                        driver.switch_to.window(_temp_handle)
+                        driver.close()
+                except: pass
+                try:
+                    if win_main_handle and win_main_handle in driver.window_handles:
+                        driver.switch_to.window(win_main_handle)
+                    elif driver.window_handles:
+                        driver.switch_to.window(driver.window_handles[-1])
+                except: pass
+                _temp_handle = None
+
 
             processed_count += 1
             with progress_counter.get_lock(): progress_counter.value += 1
