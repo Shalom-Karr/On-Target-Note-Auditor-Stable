@@ -3513,7 +3513,6 @@ def analyze_ai_rbt(data, sig_base64=None):
        - DO NOT flag a session as High Risk solely because a client "failed" a target or required full prompts.
 
     4. ADL & EDUCATIONAL FLAGGING (New Strict Rules):
-       - Scan the 'CAT_Skill_Data' for target names/categories.
        - IMPORTANT: Do NOT flag RAW SKILL DATA (the 'CAT_Skill_Data' category) for ADL or educational issues. If an ADL or educational target appears in the skill data, do NOT increase the risk based on that alone.
        - However, you MUST still flag the NOTE NARRATIVE for these issues if they are the focus of the session description.
        - ADL_Status (Narrative only):
