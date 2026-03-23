@@ -3520,8 +3520,8 @@ def analyze_ai_rbt(data, sig_base64=None):
          * "YES" if the Narrative involves explicit ADL skill acquisition: eating, dressing, toileting, or hygiene routines WITHOUT a behavioral modifier (e.g., teaching how to brush teeth, teaching dressing skills) — OR if the narrative describes ADL routines primarily in terms of client independence or self-care competence rather than as a specific behavioral intervention target. Examples of YES language: "the client utilized the toilet and completed handwashing independently", "client dressed independently", "client completed grooming routine without assistance".
          * "QUESTIONABLE" if the Narrative mentions an ADL or grooming activity but lacks an explicit behavioral modifier (Tolerance, Compliance, Behavior Reduction). For example: "toileting" without "tolerance" or "compliance" context.
          * "NO" otherwise.
-         * IMPORTANT: If ADL skill acquisition itself (teaching the ADL) is a significant focus of the narrative, set ADL_Status to YES and elevate Risk_Level to at least 4. If ADL independence language is present but not the dominant focus, set ADL_Status to QUESTIONABLE and elevate Risk_Level to at least 3. However, if a clear behavioral component is documented (Tolerance, Compliance, Reducing problem behavior during ADL), do NOT escalate risk.
-       - Educational_Status (Narrative only):
+         * IMPORTANT: If ADL skill acquisition itself (teaching the ADL) is a significant focus of the NARRATIVE, set ADL_Status to YES and elevate Risk_Level to at least 4. If ADL independence language is present but not the dominant focus, set ADL_Status to QUESTIONABLE and elevate Risk_Level to at least 3. However, if a clear behavioral component is documented (Tolerance, Compliance, Reducing problem behavior during ADL), do NOT escalate risk.
+       - Educational_Status (NARRATIVE ONLY):
          * "YES" if targets involve: math, reading, writing, handwriting, tracing, or mention 'IEP'.
          * "QUESTIONABLE" if targets involve 'tolerance', 'waiting', or if the educational nature is ambiguous.
          * "NO" otherwise.
