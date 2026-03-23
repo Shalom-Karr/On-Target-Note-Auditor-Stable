@@ -3516,11 +3516,12 @@ def analyze_ai_rbt(data, sig_base64=None):
        - IMPORTANT: Do NOT flag RAW SKILL DATA (the 'CAT_Skill_Data' category) for ADL or educational issues. If an ADL or educational target appears in the skill data, do NOT increase the risk based on that alone.
        - However, you MUST still flag the NOTE NARRATIVE for these issues if they are the focus of the session description.
        - ADL_Status (Narrative only):
-         * "NO" if the category is 'Imitation' and there is no ADL independence language in the narrative.
-         * "YES" if targets involve: eating, dressing, handwashing, toileting — OR if the narrative describes ADL routines (e.g., toileting, handwashing, dressing, feeding, grooming, bathing) primarily in terms of client independence or self-care competence rather than as a specific behavioral intervention target from the treatment plan. Examples of YES language: "the client utilized the toilet and completed handwashing independently", "client dressed independently", "client completed grooming routine without assistance".
-         * "QUESTIONABLE" if the category is 'Tolerance' or 'Other Behavior' — OR if the narrative mentions ADL activities in passing with some behavioral framing but the independence or self-care angle is notable. When in doubt about whether ADL language is problematic, default to QUESTIONABLE rather than NO.
-         * IMPORTANT: If ADL independence language is a significant focus of the narrative, set ADL_Status to YES and elevate Risk_Level to at least 4. If ADL independence language is present but not the dominant focus, set ADL_Status to QUESTIONABLE and elevate Risk_Level to at least 3.
-       - Educational_Status (Narrative only):
+         * "NO" if the target/program name explicitly contains "Tolerance", "Compliance", or "Behavior Reduction" (These are exempt — behavioral goals override ADL presence).
+         * "YES" if the Narrative involves explicit ADL skill acquisition: eating, dressing, toileting, or hygiene routines WITHOUT a behavioral modifier (e.g., teaching how to brush teeth, teaching dressing skills) — OR if the narrative describes ADL routines primarily in terms of client independence or self-care competence rather than as a specific behavioral intervention target. Examples of YES language: "the client utilized the toilet and completed handwashing independently", "client dressed independently", "client completed grooming routine without assistance".
+         * "QUESTIONABLE" if the Narrative mentions an ADL or grooming activity but lacks an explicit behavioral modifier (Tolerance, Compliance, Behavior Reduction). For example: "toileting" without "tolerance" or "compliance" context.
+         * "NO" otherwise.
+         * IMPORTANT: If ADL skill acquisition itself (teaching the ADL) is a significant focus of the NARRATIVE, set ADL_Status to YES and elevate Risk_Level to at least 4. If ADL independence language is present but not the dominant focus, set ADL_Status to QUESTIONABLE and elevate Risk_Level to at least 3. However, if a clear behavioral component is documented (Tolerance, Compliance, Reducing problem behavior during ADL), do NOT escalate risk.
+       - Educational_Status (NARRATIVE ONLY):
          * "YES" if targets involve: math, reading, writing, handwriting, tracing, or mention 'IEP'.
          * "QUESTIONABLE" if targets involve 'tolerance', 'waiting', or if the educational nature is ambiguous.
          * "NO" otherwise.
@@ -3617,9 +3618,10 @@ teaching toileting skills
 teaching feeding skills
 step-by-step ADL skill acquisition programs
 
-If the ADL itself is the focus of intervention, flag as Risk Level 5 (Non-billable service activity).
+CRITICAL SEVERITY RULE:
+If the ADL skill acquisition itself (e.g., teaching how to brush teeth) is the primary focus, flag as Risk Level 5 (Non-billable service activity).
+If the goal clearly documents a behavioral component (Tolerance, Compliance, Reducing problem behavior during ADL), do NOT escalate risk.
 EXCEPTION: Do NOT flag ADLs if they are categorized under "Listener Responding" or "Listener" skills (e.g., "Listener Responding: Wash hands" is acceptable as it targets receptive identification or following instructions).
-If a behavioral target related to the ADL routine is clearly documented, do NOT escalate risk.
 
 TEMPLATE DETECTION:
 If the narrative appears generic, repetitive, or templated, flag potential documentation risk.
